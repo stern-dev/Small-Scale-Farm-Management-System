@@ -1,0 +1,938 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() <= 160;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(data) {
+      return data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 25 &&
+             data.memberUids[0] is string;
+    }
+
+    function memberPath(farmId, uid) {
+      return /databases/$(database)/documents/farms/$(farmId)/members/$(uid);
+    }
+
+    function isActiveMember(farmId) {
+      return isSignedIn() &&
+             exists(memberPath(farmId, request.auth.uid)) &&
+             get(memberPath(farmId, request.auth.uid)).data.active == true;
+    }
+
+    function memberRole(farmId) {
+      return get(memberPath(farmId, request.auth.uid)).data.role;
+    }
+
+    function hasRole(farmId, roles) {
+      return isActiveMember(farmId) && (memberRole(farmId) in roles);
+    }
+
+    function isFarmAdmin(farmId) {
+      return hasRole(farmId, ['owner', 'manager']);
+    }
+
+    function isFarmOwner(farmId) {
+      return hasRole(farmId, ['owner']);
+    }
+
+    // 3. Entity Validators
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('activeFarmId' in data) || (data.activeFarmId is string && isValidId(data.activeFarmId))) &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidFarm(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.location is string && data.location.size() <= 120 &&
+             data.currency == 'KES' &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidMemberUids(data) &&
+             (data.ownerUid in data.memberUids) &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidFarmInvite(data) {
+      return isValidId(data.farmId) &&
+             data.farmName is string && data.farmName.size() >= 2 && data.farmName.size() <= 80 &&
+             data.farmOwnerUid is string && data.farmOwnerUid.size() >= 1 && data.farmOwnerUid.size() <= 128 &&
+             data.invitedEmail is string && data.invitedEmail.size() >= 3 && data.invitedEmail.size() <= 160 &&
+             data.role in ['manager', 'supervisor', 'cashier', 'accountant'] &&
+             data.status in ['pending', 'accepted', 'revoked'] &&
+             data.invitedByUid is string && data.invitedByUid.size() >= 1 && data.invitedByUid.size() <= 128 &&
+             data.invitedByName is string && data.invitedByName.size() >= 1 && data.invitedByName.size() <= 80 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidFarmMember(data) {
+      return isValidId(data.farmId) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role in ['owner', 'manager', 'supervisor', 'cashier', 'accountant'] &&
+             data.active is bool &&
+             (!('inviteId' in data) || (data.inviteId is string && isValidId(data.inviteId))) &&
+             isValidMemberUids(data) &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidFlock(data, farmId) {
+      return data.farmId == farmId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.birdType in ['layers', 'broilers', 'kienyeji'] &&
+             data.houseName is string && data.houseName.size() >= 1 && data.houseName.size() <= 60 &&
+             data.initialCount is int && data.initialCount >= 1 && data.initialCount <= 1000000 &&
+             data.currentCount is int && data.currentCount >= 0 && data.currentCount <= data.initialCount &&
+             data.totalMortality is int && data.totalMortality >= 0 && data.totalMortality <= data.initialCount &&
+             data.totalEggsUsable is int && data.totalEggsUsable >= 0 &&
+             data.totalEggsRejected is int && data.totalEggsRejected >= 0 &&
+             data.totalFeedCostKes is number && data.totalFeedCostKes >= 0 &&
+             data.acquisitionCostKes is number && data.acquisitionCostKes >= 0 &&
+             data.status in ['active', 'depleted'] &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidPoultryLog(data, farmId) {
+      return data.farmId == farmId &&
+             isValidId(data.flockId) &&
+             data.flockName is string && data.flockName.size() >= 1 && data.flockName.size() <= 80 &&
+             data.logType in ['egg_collection', 'feed_issue', 'mortality', 'health_treatment'] &&
+             data.eggsCollected is int && data.eggsCollected >= 0 &&
+             data.eggsRejected is int && data.eggsRejected >= 0 && data.eggsRejected <= data.eggsCollected &&
+             data.usableEggs is int && data.usableEggs >= 0 && data.usableEggs == (data.eggsCollected - data.eggsRejected) &&
+             (!('feedItemId' in data) || (data.feedItemId is string && isValidId(data.feedItemId))) &&
+             data.feedQty is number && data.feedQty >= 0 &&
+             data.mortalityCount is int && data.mortalityCount >= 0 &&
+             data.costKes is number && data.costKes >= 0 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidPlot(data, farmId) {
+      return data.farmId == farmId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.acreage is number && data.acreage > 0 && data.acreage <= 100000 &&
+             data.soilType is string && data.soilType.size() <= 60 &&
+             data.irrigationSource is string && data.irrigationSource.size() <= 60 &&
+             data.status in ['available', 'planted', 'fallow'] &&
+             (!('activeCropId' in data) || (data.activeCropId is string && isValidId(data.activeCropId))) &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidSeason(data, farmId) {
+      return data.farmId == farmId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.startDateLabel is string && data.startDateLabel.size() >= 1 && data.startDateLabel.size() <= 40 &&
+             data.endDateLabel is string && data.endDateLabel.size() >= 1 && data.endDateLabel.size() <= 40 &&
+             data.status in ['planned', 'active', 'closed'] &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidCropCycle(data, farmId) {
+      return data.farmId == farmId &&
+             data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 80 &&
+             data.variety is string && data.variety.size() <= 60 &&
+             isValidId(data.plotId) &&
+             data.plotName is string && data.plotName.size() >= 1 && data.plotName.size() <= 80 &&
+             isValidId(data.seasonId) &&
+             data.seasonName is string && data.seasonName.size() >= 1 && data.seasonName.size() <= 80 &&
+             (!('produceInventoryItemId' in data) || (data.produceInventoryItemId is string && isValidId(data.produceInventoryItemId))) &&
+             data.plantedDateLabel is string && data.plantedDateLabel.size() >= 1 && data.plantedDateLabel.size() <= 40 &&
+             data.expectedHarvestLabel is string && data.expectedHarvestLabel.size() >= 1 && data.expectedHarvestLabel.size() <= 40 &&
+             data.accumulatedCostKes is number && data.accumulatedCostKes >= 0 &&
+             data.harvestedGrossQty is number && data.harvestedGrossQty >= 0 &&
+             data.harvestedLossQty is number && data.harvestedLossQty >= 0 && data.harvestedLossQty <= data.harvestedGrossQty &&
+             data.usableYieldQty is number && data.usableYieldQty >= 0 &&
+             data.status in ['planted', 'growing', 'harvested', 'closed'] &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidCropActivity(data, farmId) {
+      return data.farmId == farmId &&
+             isValidId(data.cropId) &&
+             data.cropName is string && data.cropName.size() >= 1 && data.cropName.size() <= 80 &&
+             data.activityType in ['input_usage', 'field_labor', 'harvest'] &&
+             (!('inventoryItemId' in data) || (data.inventoryItemId is string && isValidId(data.inventoryItemId))) &&
+             data.quantityUsed is number && data.quantityUsed >= 0 &&
+             data.costKes is number && data.costKes >= 0 &&
+             data.harvestGrossQty is number && data.harvestGrossQty >= 0 &&
+             data.harvestLossQty is number && data.harvestLossQty >= 0 && data.harvestLossQty <= data.harvestGrossQty &&
+             data.usableYieldQty is number && data.usableYieldQty >= 0 &&
+             data.qualityGrade is string && data.qualityGrade.size() <= 40 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidInventoryItem(data, farmId) {
+      return data.farmId == farmId &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category in ['eggs', 'crop_produce', 'feed', 'inputs', 'retail_goods', 'equipment'] &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+             data.centralStoreQty is number && data.centralStoreQty >= 0 &&
+             data.poultryQty is number && data.poultryQty >= 0 &&
+             data.cropQty is number && data.cropQty >= 0 &&
+             data.retailQty is number && data.retailQty >= 0 &&
+             data.totalQty is number && data.totalQty >= 0 &&
+             data.avgUnitCostKes is number && data.avgUnitCostKes >= 0 &&
+             data.retailPriceKes is number && data.retailPriceKes >= 0 &&
+             data.reorderThreshold is number && data.reorderThreshold >= 0 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidStockMovement(data, farmId) {
+      return data.farmId == farmId &&
+             isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.movementType in ['purchase', 'egg_production', 'crop_harvest', 'feed_issue', 'crop_input', 'retail_sale', 'transfer', 'adjustment'] &&
+             data.department in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
+             data.quantityDelta is number &&
+             data.unitCostKes is number && data.unitCostKes >= 0 &&
+             data.referenceId is string && data.referenceId.size() <= 128 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidStockTransfer(data, farmId) {
+      return data.farmId == farmId &&
+             isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.sourceDepartment in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
+             data.destinationDepartment in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
+             data.sourceDepartment != data.destinationDepartment &&
+             data.quantity is number && data.quantity > 0 &&
+             data.unitCostKes is number && data.unitCostKes >= 0 &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidCustomer(data, farmId) {
+      return data.farmId == farmId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.customerType in ['retail', 'wholesale'] &&
+             data.creditLimitKes is number && data.creditLimitKes >= 0 &&
+             data.balanceDueKes is number && data.balanceDueKes >= 0 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidSupplier(data, farmId) {
+      return data.farmId == farmId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.category is string && data.category.size() <= 60 &&
+             data.balancePayableKes is number && data.balancePayableKes >= 0 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidSale(data, farmId) {
+      return data.farmId == farmId &&
+             data.receiptNumber is string && data.receiptNumber.size() >= 3 && data.receiptNumber.size() <= 40 &&
+             (!('customerId' in data) || (data.customerId is string && isValidId(data.customerId))) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.subtotalKes is number && data.subtotalKes >= 0 &&
+             data.discountKes is number && data.discountKes >= 0 && data.discountKes <= data.subtotalKes &&
+             data.totalKes is number && data.totalKes >= 0 &&
+             data.cogsKes is number && data.cogsKes >= 0 &&
+             data.paymentMethod in ['cash', 'mpesa', 'bank', 'credit'] &&
+             (!('mpesaCode' in data) || (data.mpesaCode is string && data.mpesaCode.size() <= 40)) &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
+             data.itemsSummary is string && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 300 &&
+             data.cashierUid is string && data.cashierUid.size() <= 128 &&
+             data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 80 &&
+             data.voided is bool &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidSaleLineItem(data, farmId, saleId) {
+      return data.farmId == farmId &&
+             data.saleId == saleId &&
+             isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+             data.quantity is number && data.quantity > 0 &&
+             data.unitPriceKes is number && data.unitPriceKes >= 0 &&
+             data.unitCostKes is number && data.unitCostKes >= 0 &&
+             data.lineTotalKes is number && data.lineTotalKes >= 0 &&
+             data.lineCogsKes is number && data.lineCogsKes >= 0 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidPurchase(data, farmId) {
+      return data.farmId == farmId &&
+             isValidId(data.supplierId) &&
+             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 80 &&
+             isValidId(data.itemId) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
+             data.quantity is number && data.quantity > 0 &&
+             data.unitCostKes is number && data.unitCostKes >= 0 &&
+             data.totalCostKes is number && data.totalCostKes >= 0 &&
+             data.paymentMethod in ['cash', 'mpesa', 'bank', 'credit'] &&
+             (!('mpesaCode' in data) || (data.mpesaCode is string && data.mpesaCode.size() <= 40)) &&
+             data.paymentStatus in ['paid', 'unpaid'] &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidLedgerEntry(data, farmId) {
+      return data.farmId == farmId &&
+             data.entryType in ['income', 'expense', 'cogs', 'receivable_payment', 'payable_payment'] &&
+             data.department in ['poultry', 'crops', 'retail_shop', 'general_farm'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             data.amountKes is number && data.amountKes >= 0 &&
+             data.channel in ['cash', 'mpesa', 'bank', 'credit', 'inventory_cost'] &&
+             (!('mpesaCode' in data) || (data.mpesaCode is string && data.mpesaCode.size() <= 40)) &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+             data.referenceId is string && data.referenceId.size() <= 128 &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidApproval(data, farmId) {
+      return data.farmId == farmId &&
+             data.requestType in ['expense', 'stock_adjustment', 'retail_discount'] &&
+             data.department in ['poultry', 'crops', 'retail_shop', 'general_farm'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.details is string && data.details.size() <= 400 &&
+             data.amountKes is number && data.amountKes >= 0 &&
+             (!('targetItemId' in data) || (data.targetItemId is string && isValidId(data.targetItemId))) &&
+             (!('targetDepartment' in data) || (data.targetDepartment in ['central_store', 'poultry', 'crops', 'retail_shop'])) &&
+             (!('quantityDelta' in data) || data.quantityDelta is number) &&
+             (!('paymentChannel' in data) || (data.paymentChannel in ['cash', 'mpesa', 'bank', 'credit'])) &&
+             (!('mpesaCode' in data) || (data.mpesaCode is string && data.mpesaCode.size() <= 40)) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.requestedByUid is string && data.requestedByUid.size() <= 128 &&
+             data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 80 &&
+             (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+             (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 80)) &&
+             (!('reviewNote' in data) || (data.reviewNote is string && data.reviewNote.size() <= 300)) &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidTask(data, farmId) {
+      return data.farmId == farmId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.notes is string && data.notes.size() <= 400 &&
+             data.department in ['poultry', 'crops', 'retail_shop', 'general_farm'] &&
+             data.assignedToUid is string && data.assignedToUid.size() >= 1 && data.assignedToUid.size() <= 128 &&
+             data.assignedToName is string && data.assignedToName.size() >= 1 && data.assignedToName.size() <= 80 &&
+             data.dueDateMillis is int && data.dueDateMillis > 0 &&
+             data.priority in ['low', 'medium', 'high'] &&
+             data.status in ['pending', 'in_progress', 'completed'] &&
+             data.reminderEnabled is bool &&
+             isValidMemberUids(data) &&
+             data.createdByUid is string && data.createdByUid.size() <= 128 &&
+             isValidTs(data.createdAt) && isValidTs(data.updatedAt);
+    }
+
+    function isValidAuditLog(data, farmId) {
+      return data.farmId == farmId &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.actorRole in ['owner', 'manager', 'supervisor', 'cashier', 'accountant'] &&
+             data.department is string && data.department.size() >= 1 && data.department.size() <= 40 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 60 &&
+             data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 60 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+             isValidMemberUids(data) &&
+             isValidTs(data.createdAt);
+    }
+
+    // 4. Users Collection (PII isolated to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'activeFarmId', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeFarmId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Farm Invites (Top-level so invited user can list by verified email; no get() in allow list)
+    match /farmInvites/{inviteId} {
+      allow get: if isSignedIn() && (
+        existing().invitedByUid == request.auth.uid ||
+        existing().farmOwnerUid == request.auth.uid ||
+        (hasVerifiedEmail() && existing().invitedEmail == userEmailLower())
+      );
+      allow list: if isSignedIn() && (
+        resource.data.farmOwnerUid == request.auth.uid ||
+        resource.data.invitedByUid == request.auth.uid ||
+        (hasVerifiedEmail() && resource.data.invitedEmail == userEmailLower())
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       incoming().keys().hasAll(['farmId', 'farmName', 'farmOwnerUid', 'invitedEmail', 'role', 'status', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['farmId', 'farmName', 'farmOwnerUid', 'invitedEmail', 'role', 'status', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt']) &&
+                       incoming().invitedByUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       isValidFarmInvite(incoming()) &&
+                       exists(/databases/$(database)/documents/farms/$(incoming().farmId)) &&
+                       get(/databases/$(database)/documents/farms/$(incoming().farmId)).data.ownerUid == incoming().farmOwnerUid &&
+                       isFarmAdmin(incoming().farmId);
+      allow update: if isSignedIn() &&
+                       isValidId(inviteId) &&
+                       isValidFarmInvite(incoming()) &&
+                       incoming().farmId == existing().farmId &&
+                       incoming().farmOwnerUid == existing().farmOwnerUid &&
+                       incoming().invitedEmail == existing().invitedEmail &&
+                       incoming().role == existing().role &&
+                       incoming().invitedByUid == existing().invitedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && (
+                         (isFarmAdmin(existing().farmId) && existing().status == 'pending' && incoming().status == 'revoked') ||
+                         (hasVerifiedEmail() && existing().invitedEmail == userEmailLower() && existing().status == 'pending' && incoming().status == 'accepted')
+                       );
+      allow delete: if isSignedIn() && isValidId(inviteId) && isFarmAdmin(existing().farmId);
+    }
+
+    // 6. Farms Workspace & Subcollections
+    match /farms/{farmId} {
+      allow get: if isSignedIn() && isValidId(farmId) && (request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+      allow create: if isSignedIn() &&
+                       isValidId(farmId) &&
+                       incoming().keys().hasAll(['name', 'location', 'currency', 'ownerUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'location', 'currency', 'ownerUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().memberUids.size() == 1 &&
+                       (request.auth.uid in incoming().memberUids) &&
+                       isValidFarm(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(farmId) &&
+                       isValidFarm(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().currency == existing().currency &&
+                       incoming().createdAt == existing().createdAt && (
+                         (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'memberUids', 'updatedAt'])) ||
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           (request.auth.uid in incoming().memberUids) &&
+                           !exists(memberPath(farmId, request.auth.uid)) &&
+                           existsAfter(memberPath(farmId, request.auth.uid))
+                         )
+                       );
+      allow delete: if false;
+
+      // Members subcollection (Role-based access & Anti-self-promotion)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(memberUid) && (
+          request.auth.uid == memberUid || hasRole(farmId, ['owner', 'manager', 'accountant'])
+        );
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         incoming().farmId == farmId &&
+                         incoming().uid == memberUid &&
+                         incoming().keys().hasAll(['farmId', 'uid', 'email', 'displayName', 'role', 'active', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                         isValidFarmMember(incoming()) &&
+                         request.auth.uid == memberUid && (
+                           // Case A: Farm creator bootstrapping themselves as owner in same batch or after farm create
+                           (
+                             incoming().role == 'owner' &&
+                             incoming().active == true &&
+                             existsAfter(/databases/$(database)/documents/farms/$(farmId)) &&
+                             getAfter(/databases/$(database)/documents/farms/$(farmId)).data.ownerUid == request.auth.uid
+                           ) ||
+                           // Case B: Invited staff member accepting a valid pending invite for their verified email
+                           (
+                             ('inviteId' in incoming()) &&
+                             hasVerifiedEmail() &&
+                             exists(/databases/$(database)/documents/farmInvites/$(incoming().inviteId)) &&
+                             get(/databases/$(database)/documents/farmInvites/$(incoming().inviteId)).data.farmId == farmId &&
+                             get(/databases/$(database)/documents/farmInvites/$(incoming().inviteId)).data.invitedEmail == userEmailLower() &&
+                             get(/databases/$(database)/documents/farmInvites/$(incoming().inviteId)).data.role == incoming().role &&
+                             get(/databases/$(database)/documents/farmInvites/$(incoming().inviteId)).data.status == 'pending' &&
+                             incoming().active == true
+                           )
+                         );
+        allow update: if isSignedIn() &&
+                         isValidId(memberUid) &&
+                         isValidFarmMember(incoming()) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().uid == existing().uid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (isFarmOwner(farmId) && memberUid != request.auth.uid && incoming().role != 'owner' && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'memberUids', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().role == existing().role && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                           (request.auth.uid == memberUid && incoming().role == existing().role && incoming().active == existing().active && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Poultry Flocks
+      match /flocks/{flockId} {
+        allow get: if isValidId(flockId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(flockId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'name', 'birdType', 'houseName', 'initialCount', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'acquisitionCostKes', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'birdType', 'houseName', 'initialCount', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'acquisitionCostKes', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidFlock(incoming(), farmId);
+        allow update: if isValidId(flockId) &&
+                         isValidFlock(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'houseName', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'status', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Poultry Logs
+      match /poultryLogs/{logId} {
+        allow get: if isValidId(logId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(logId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/flocks/$(incoming().flockId)) &&
+                         incoming().keys().hasAll(['farmId', 'flockId', 'flockName', 'logType', 'eggsCollected', 'eggsRejected', 'usableEggs', 'feedQty', 'mortalityCount', 'costKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'flockId', 'flockName', 'logType', 'eggsCollected', 'eggsRejected', 'usableEggs', 'feedItemId', 'feedQty', 'mortalityCount', 'costKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidPoultryLog(incoming(), farmId);
+        allow update: if isValidId(logId) &&
+                         isValidPoultryLog(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Land & Plots
+      match /plots/{plotId} {
+        allow get: if isValidId(plotId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(plotId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'name', 'acreage', 'soilType', 'irrigationSource', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'acreage', 'soilType', 'irrigationSource', 'status', 'activeCropId', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidPlot(incoming(), farmId);
+        allow update: if isValidId(plotId) &&
+                         isValidPlot(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'acreage', 'soilType', 'irrigationSource', 'status', 'activeCropId', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Farming Seasons
+      match /seasons/{seasonId} {
+        allow get: if isValidId(seasonId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(seasonId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'name', 'startDateLabel', 'endDateLabel', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'startDateLabel', 'endDateLabel', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidSeason(incoming(), farmId);
+        allow update: if isValidId(seasonId) &&
+                         isValidSeason(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startDateLabel', 'endDateLabel', 'status', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Crop Cycles
+      match /crops/{cropId} {
+        allow get: if isValidId(cropId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(cropId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/plots/$(incoming().plotId)) &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/seasons/$(incoming().seasonId)) &&
+                         incoming().keys().hasAll(['farmId', 'cropName', 'variety', 'plotId', 'plotName', 'seasonId', 'seasonName', 'plantedDateLabel', 'expectedHarvestLabel', 'accumulatedCostKes', 'harvestedGrossQty', 'harvestedLossQty', 'usableYieldQty', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'cropName', 'variety', 'plotId', 'plotName', 'seasonId', 'seasonName', 'produceInventoryItemId', 'plantedDateLabel', 'expectedHarvestLabel', 'accumulatedCostKes', 'harvestedGrossQty', 'harvestedLossQty', 'usableYieldQty', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidCropCycle(incoming(), farmId);
+        allow update: if isValidId(cropId) &&
+                         isValidCropCycle(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['cropName', 'variety', 'produceInventoryItemId', 'expectedHarvestLabel', 'accumulatedCostKes', 'harvestedGrossQty', 'harvestedLossQty', 'usableYieldQty', 'status', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Crop Activities
+      match /cropActivities/{activityId} {
+        allow get: if isValidId(activityId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(activityId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/crops/$(incoming().cropId)) &&
+                         incoming().keys().hasAll(['farmId', 'cropId', 'cropName', 'activityType', 'quantityUsed', 'costKes', 'harvestGrossQty', 'harvestLossQty', 'usableYieldQty', 'qualityGrade', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'cropId', 'cropName', 'activityType', 'inventoryItemId', 'quantityUsed', 'costKes', 'harvestGrossQty', 'harvestLossQty', 'usableYieldQty', 'qualityGrade', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidCropActivity(incoming(), farmId);
+        allow update: if isValidId(activityId) &&
+                         isValidCropActivity(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Shared Inventory Items
+      match /inventoryItems/{itemId} {
+        allow get: if isValidId(itemId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(itemId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidInventoryItem(incoming(), farmId);
+        allow update: if isValidId(itemId) &&
+                         isValidInventoryItem(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'updatedAt'])) ||
+                           (hasRole(farmId, ['cashier']) && incoming().diff(existing()).affectedKeys().hasOnly(['retailQty', 'totalQty', 'updatedAt']) && incoming().retailQty < existing().retailQty && incoming().totalQty < existing().totalQty) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Stock Movements (Append-only operational ledger, except admin memberUids sync)
+      match /stockMovements/{movementId} {
+        allow get: if isValidId(movementId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(movementId) &&
+                         isActiveMember(farmId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'itemId', 'itemName', 'movementType', 'department', 'quantityDelta', 'unitCostKes', 'referenceId', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'itemId', 'itemName', 'movementType', 'department', 'quantityDelta', 'unitCostKes', 'referenceId', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidStockMovement(incoming(), farmId);
+        allow update: if isValidId(movementId) &&
+                         isValidStockMovement(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Interdepartmental Stock Transfers
+      match /stockTransfers/{transferId} {
+        allow get: if isValidId(transferId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(transferId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/inventoryItems/$(incoming().itemId)) &&
+                         incoming().keys().hasAll(['farmId', 'itemId', 'itemName', 'sourceDepartment', 'destinationDepartment', 'quantity', 'unitCostKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'itemId', 'itemName', 'sourceDepartment', 'destinationDepartment', 'quantity', 'unitCostKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidStockTransfer(incoming(), farmId);
+        allow update: if isValidId(transferId) &&
+                         isValidStockTransfer(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Customers
+      match /customers/{customerId} {
+        allow get: if isValidId(customerId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(customerId) &&
+                         hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'name', 'phone', 'customerType', 'creditLimitKes', 'balanceDueKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'phone', 'customerType', 'creditLimitKes', 'balanceDueKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidCustomer(incoming(), farmId);
+        allow update: if isValidId(customerId) &&
+                         isValidCustomer(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'customerType', 'creditLimitKes', 'balanceDueKes', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Suppliers
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(supplierId) && hasRole(farmId, ['owner', 'manager', 'accountant', 'supervisor']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(supplierId) &&
+                         hasRole(farmId, ['owner', 'manager', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'name', 'phone', 'category', 'balancePayableKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'phone', 'category', 'balancePayableKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidSupplier(incoming(), farmId);
+        allow update: if isValidId(supplierId) &&
+                         isValidSupplier(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'accountant']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'category', 'balancePayableKes', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Retail POS Sales & Subcollection Line Items
+      match /sales/{saleId} {
+        allow get: if isValidId(saleId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(saleId) &&
+                         hasRole(farmId, ['owner', 'manager', 'cashier']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().cashierUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'receiptNumber', 'customerName', 'subtotalKes', 'discountKes', 'totalKes', 'cogsKes', 'paymentMethod', 'itemCount', 'itemsSummary', 'cashierUid', 'cashierName', 'voided', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'receiptNumber', 'customerId', 'customerName', 'subtotalKes', 'discountKes', 'totalKes', 'cogsKes', 'paymentMethod', 'mpesaCode', 'itemCount', 'itemsSummary', 'cashierUid', 'cashierName', 'voided', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidSale(incoming(), farmId);
+        allow update: if isValidId(saleId) &&
+                         isValidSale(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (isFarmAdmin(farmId) && existing().voided == false && incoming().voided == true && incoming().diff(existing()).affectedKeys().hasOnly(['voided', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+
+        match /items/{lineId} {
+          allow get: if isValidId(lineId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
+          allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+          allow create: if isValidId(lineId) &&
+                           hasRole(farmId, ['owner', 'manager', 'cashier']) &&
+                           incoming().createdByUid == request.auth.uid &&
+                           existsAfter(/databases/$(database)/documents/farms/$(farmId)/sales/$(saleId)) &&
+                           incoming().keys().hasAll(['farmId', 'saleId', 'itemId', 'itemName', 'unit', 'quantity', 'unitPriceKes', 'unitCostKes', 'lineTotalKes', 'lineCogsKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['farmId', 'saleId', 'itemId', 'itemName', 'unit', 'quantity', 'unitPriceKes', 'unitCostKes', 'lineTotalKes', 'lineCogsKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                           isValidSaleLineItem(incoming(), farmId, saleId);
+          allow update: if isValidId(lineId) &&
+                           isValidSaleLineItem(incoming(), farmId, saleId) &&
+                           incoming().farmId == existing().farmId &&
+                           incoming().createdByUid == existing().createdByUid &&
+                           incoming().createdAt == existing().createdAt &&
+                           isFarmAdmin(farmId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+          allow delete: if false;
+        }
+      }
+
+      // Farm Supply Purchases
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(purchaseId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(purchaseId) &&
+                         hasRole(farmId, ['owner', 'manager', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/suppliers/$(incoming().supplierId)) &&
+                         exists(/databases/$(database)/documents/farms/$(farmId)/inventoryItems/$(incoming().itemId)) &&
+                         incoming().keys().hasAll(['farmId', 'supplierId', 'supplierName', 'itemId', 'itemName', 'quantity', 'unitCostKes', 'totalCostKes', 'paymentMethod', 'paymentStatus', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'supplierId', 'supplierName', 'itemId', 'itemName', 'quantity', 'unitCostKes', 'totalCostKes', 'paymentMethod', 'mpesaCode', 'paymentStatus', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidPurchase(incoming(), farmId);
+        allow update: if isValidId(purchaseId) &&
+                         isValidPurchase(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (hasRole(farmId, ['owner', 'manager', 'accountant']) && existing().paymentStatus == 'unpaid' && incoming().paymentStatus == 'paid' && incoming().diff(existing()).affectedKeys().hasOnly(['paymentStatus', 'paymentMethod', 'mpesaCode', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Accounting Ledger Entries (Append-only financial records)
+      match /ledgerEntries/{entryId} {
+        allow get: if isValidId(entryId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(entryId) &&
+                         hasRole(farmId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'entryType', 'department', 'category', 'amountKes', 'channel', 'description', 'referenceId', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'entryType', 'department', 'category', 'amountKes', 'channel', 'mpesaCode', 'description', 'referenceId', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidLedgerEntry(incoming(), farmId);
+        allow update: if isValidId(entryId) &&
+                         isValidLedgerEntry(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Approval Workflows (Terminal State Locked once approved/rejected)
+      match /approvals/{approvalId} {
+        allow get: if isValidId(approvalId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(approvalId) &&
+                         isActiveMember(farmId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().requestedByUid == request.auth.uid &&
+                         incoming().status == 'pending' &&
+                         incoming().keys().hasAll(['farmId', 'requestType', 'department', 'title', 'details', 'amountKes', 'status', 'requestedByUid', 'requestedByName', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'requestType', 'department', 'title', 'details', 'amountKes', 'targetItemId', 'targetDepartment', 'quantityDelta', 'paymentChannel', 'mpesaCode', 'status', 'requestedByUid', 'requestedByName', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidApproval(incoming(), farmId);
+        allow update: if isValidId(approvalId) &&
+                         isValidApproval(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().requestedByUid == existing().requestedByUid &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (
+                             existing().status == 'pending' &&
+                             incoming().status in ['approved', 'rejected'] &&
+                             incoming().reviewedByUid == request.auth.uid &&
+                             (isFarmOwner(farmId) || (isFarmAdmin(farmId) && existing().requestedByUid != request.auth.uid)) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewNote', 'updatedAt'])
+                           ) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Tasks & Schedule
+      match /tasks/{taskId} {
+        allow get: if isValidId(taskId) && isActiveMember(farmId);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(taskId) &&
+                         isActiveMember(farmId) &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'title', 'notes', 'department', 'assignedToUid', 'assignedToName', 'dueDateMillis', 'priority', 'status', 'reminderEnabled', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'title', 'notes', 'department', 'assignedToUid', 'assignedToName', 'dueDateMillis', 'priority', 'status', 'reminderEnabled', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         isValidTask(incoming(), farmId);
+        allow update: if isValidId(taskId) &&
+                         isValidTask(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().createdAt == existing().createdAt && (
+                           (isActiveMember(farmId) && (isFarmAdmin(farmId) || existing().assignedToUid == request.auth.uid || existing().createdByUid == request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'department', 'assignedToUid', 'assignedToName', 'dueDateMillis', 'priority', 'status', 'reminderEnabled', 'updatedAt'])) ||
+                           (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                         );
+        allow delete: if false;
+      }
+
+      // Audit Logs (Strict Append-Only; only admin memberUids sync allowed for workspace access)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(logId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow create: if isValidId(logId) &&
+                         isActiveMember(farmId) &&
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().keys().hasAll(['farmId', 'actorUid', 'actorName', 'actorRole', 'department', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'actorUid', 'actorName', 'actorRole', 'department', 'action', 'entityType', 'entityId', 'summary', 'memberUids', 'createdAt']) &&
+                         isValidAuditLog(incoming(), farmId);
+        allow update: if isValidId(logId) &&
+                         isValidAuditLog(incoming(), farmId) &&
+                         incoming().farmId == existing().farmId &&
+                         incoming().actorUid == existing().actorUid &&
+                         incoming().action == existing().action &&
+                         incoming().summary == existing().summary &&
+                         incoming().createdAt == existing().createdAt &&
+                         isFarmAdmin(farmId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+        allow delete: if false;
+      }
+    }
+  }
+}

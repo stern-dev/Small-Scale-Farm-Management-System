@@ -1,0 +1,579 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const OWNER_UID = "owner_uid_1";
+const MANAGER_UID = "manager_uid_2";
+const CASHIER_UID = "cashier_uid_3";
+const SUPERVISOR_UID = "supervisor_uid_4";
+const OUTSIDER_UID = "outsider_uid_5";
+const FARM_ID = "farm_mamafarm_1";
+const OTHER_FARM_ID = "farm_other_2";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(offsetMs = 5000) {
+  return new Date(Date.now() - offsetMs);
+}
+
+function authCtx(uid, email, emailVerified = true) {
+  return testEnv.authenticatedContext(uid, {
+    email,
+    email_verified: emailVerified,
+  });
+}
+
+async function seedFarmWithRoles() {
+  const ts = pastDate(20000);
+  const allMembers = [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID];
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("farms").doc(FARM_ID).set({
+      name: "MamaFarm Nakuru",
+      location: "Nakuru County",
+      currency: "KES",
+      ownerUid: OWNER_UID,
+      memberUids: allMembers,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    const members = [
+      { uid: OWNER_UID, email: "owner@mamafarm.ke", name: "Mary Wanjiku", role: "owner" },
+      { uid: MANAGER_UID, email: "manager@mamafarm.ke", name: "Peter Kamau", role: "manager" },
+      { uid: CASHIER_UID, email: "cashier@mamafarm.ke", name: "Grace Achieng", role: "cashier" },
+      { uid: SUPERVISOR_UID, email: "sup@mamafarm.ke", name: "John Kiprop", role: "supervisor" },
+    ];
+    for (const m of members) {
+      await db.collection("farms").doc(FARM_ID).collection("members").doc(m.uid).set({
+        farmId: FARM_ID,
+        uid: m.uid,
+        email: m.email,
+        displayName: m.name,
+        role: m.role,
+        active: true,
+        memberUids: allMembers,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+    await db.collection("farms").doc(OTHER_FARM_ID).set({
+      name: "Other Farm",
+      location: "Eldoret",
+      currency: "KES",
+      ownerUid: OUTSIDER_UID,
+      memberUids: [OUTSIDER_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("farms").doc(OTHER_FARM_ID).collection("flocks").doc("other_flock").set({
+      farmId: OTHER_FARM_ID,
+      name: "Other Layers",
+      birdType: "layers",
+      houseName: "House Z",
+      initialCount: 100,
+      currentCount: 100,
+      totalMortality: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 0,
+      acquisitionCostKes: 50000,
+      status: "active",
+      memberUids: [OUTSIDER_UID],
+      createdByUid: OUTSIDER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated users cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(OWNER_UID).get());
+  await assertFails(unauthDb.collection("farms").doc(FARM_ID).get());
+  await assertFails(unauthDb.collection("farmInvites").get());
+  await assertFails(
+    unauthDb.collection("farms").doc(FARM_ID).collection("flocks").get()
+  );
+});
+
+test("User profile PII is isolated to its owner", async () => {
+  const ts = pastDate();
+  const ownerDb = authCtx(OWNER_UID, "owner@mamafarm.ke").firestore();
+  const outsiderDb = authCtx(OUTSIDER_UID, "outsider@other.ke").firestore();
+
+  await assertSucceeds(
+    ownerDb.collection("users").doc(OWNER_UID).set({
+      uid: OWNER_UID,
+      email: "owner@mamafarm.ke",
+      displayName: "Mary Wanjiku",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertFails(outsiderDb.collection("users").doc(OWNER_UID).get());
+  await assertFails(
+    outsiderDb.collection("users").doc(OWNER_UID).update({
+      displayName: "Hacked",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Farm bootstrap & verified email invite acceptance prevents privilege escalation", async () => {
+  const ts = pastDate();
+  const ownerDb = authCtx(OWNER_UID, "owner@mamafarm.ke").firestore();
+
+  // Owner creates farm + owner member in batch
+  const batch = ownerDb.batch();
+  batch.set(ownerDb.collection("farms").doc(FARM_ID), {
+    name: "MamaFarm Nakuru",
+    location: "Nakuru",
+    currency: "KES",
+    ownerUid: OWNER_UID,
+    memberUids: [OWNER_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(
+    ownerDb.collection("farms").doc(FARM_ID).collection("members").doc(OWNER_UID),
+    {
+      farmId: FARM_ID,
+      uid: OWNER_UID,
+      email: "owner@mamafarm.ke",
+      displayName: "Mary Wanjiku",
+      role: "owner",
+      active: true,
+      memberUids: [OWNER_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    }
+  );
+  await assertSucceeds(batch.commit());
+
+  // Outsider cannot self-assign into farm without invite
+  const outsiderDb = authCtx(OUTSIDER_UID, "outsider@other.ke").firestore();
+  await assertFails(
+    outsiderDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("members")
+      .doc(OUTSIDER_UID)
+      .set({
+        farmId: FARM_ID,
+        uid: OUTSIDER_UID,
+        email: "outsider@other.ke",
+        displayName: "Attacker",
+        role: "owner",
+        active: true,
+        memberUids: [OUTSIDER_UID],
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Owner invites cashier
+  const inviteId = "inv_cashier_1";
+  await assertSucceeds(
+    ownerDb.collection("farmInvites").doc(inviteId).set({
+      farmId: FARM_ID,
+      farmName: "MamaFarm Nakuru",
+      farmOwnerUid: OWNER_UID,
+      invitedEmail: "cashier@mamafarm.ke",
+      role: "cashier",
+      status: "pending",
+      invitedByUid: OWNER_UID,
+      invitedByName: "Mary Wanjiku",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Unverified email spoof with matching email fails!
+  const spoofCashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke", false).firestore();
+  await assertFails(
+    spoofCashierDb
+      .collection("farmInvites")
+      .where("invitedEmail", "==", "cashier@mamafarm.ke")
+      .get()
+  );
+
+  // Verified cashier can query invite and accept atomically with matching role ONLY
+  const cashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke", true).firestore();
+  await assertSucceeds(
+    cashierDb
+      .collection("farmInvites")
+      .where("invitedEmail", "==", "cashier@mamafarm.ke")
+      .get()
+  );
+
+  // Trying to escalate to owner during invite acceptance fails
+  const badBatch = cashierDb.batch();
+  badBatch.update(cashierDb.collection("farmInvites").doc(inviteId), {
+    status: "accepted",
+    updatedAt: pastDate(1000),
+  });
+  badBatch.set(
+    cashierDb.collection("farms").doc(FARM_ID).collection("members").doc(CASHIER_UID),
+    {
+      farmId: FARM_ID,
+      uid: CASHIER_UID,
+      email: "cashier@mamafarm.ke",
+      displayName: "Grace Achieng",
+      role: "owner",
+      active: true,
+      inviteId,
+      memberUids: [OWNER_UID, CASHIER_UID],
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    }
+  );
+  await assertFails(badBatch.commit());
+
+  // Valid invite acceptance succeeds atomically
+  const okBatch = cashierDb.batch();
+  okBatch.update(cashierDb.collection("farmInvites").doc(inviteId), {
+    status: "accepted",
+    updatedAt: pastDate(1000),
+  });
+  okBatch.set(
+    cashierDb.collection("farms").doc(FARM_ID).collection("members").doc(CASHIER_UID),
+    {
+      farmId: FARM_ID,
+      uid: CASHIER_UID,
+      email: "cashier@mamafarm.ke",
+      displayName: "Grace Achieng",
+      role: "cashier",
+      active: true,
+      inviteId,
+      memberUids: [OWNER_UID, CASHIER_UID],
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    }
+  );
+  okBatch.update(cashierDb.collection("farms").doc(FARM_ID), {
+    memberUids: [OWNER_UID, CASHIER_UID],
+    updatedAt: pastDate(1000),
+  });
+  await assertSucceeds(okBatch.commit());
+});
+
+test("RBAC enforcement across POS, Poultry, Purchases, Approvals, and Audit Logs", async () => {
+  await seedFarmWithRoles();
+  const ts = pastDate();
+  const allMembers = [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID];
+
+  const ownerDb = authCtx(OWNER_UID, "owner@mamafarm.ke").firestore();
+  const managerDb = authCtx(MANAGER_UID, "manager@mamafarm.ke").firestore();
+  const cashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke").firestore();
+  const supervisorDb = authCtx(SUPERVISOR_UID, "sup@mamafarm.ke").firestore();
+  const outsiderDb = authCtx(OUTSIDER_UID, "outsider@other.ke").firestore();
+
+  // 1. Supervisor creates flock & inventory item; Cashier cannot create flock
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("flocks").doc("flock_1").set({
+      farmId: FARM_ID,
+      name: "Batch A",
+      birdType: "layers",
+      houseName: "Pen 1",
+      initialCount: 500,
+      currentCount: 500,
+      totalMortality: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 0,
+      acquisitionCostKes: 250000,
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").doc("flock_1").set({
+      farmId: FARM_ID,
+      name: "Batch A",
+      birdType: "layers",
+      houseName: "Pen 1",
+      initialCount: 500,
+      currentCount: 500,
+      totalMortality: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 0,
+      acquisitionCostKes: 250000,
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Owner creates retail inventory item; Cashier performs valid POS Sale + Line Item + Stock deduction
+  await assertSucceeds(
+    ownerDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_eggs").set({
+      farmId: FARM_ID,
+      sku: "EGG-TRAY",
+      name: "Fresh Eggs Tray (30s)",
+      category: "eggs",
+      unit: "trays",
+      centralStoreQty: 10,
+      poultryQty: 5,
+      cropQty: 0,
+      retailQty: 20,
+      totalQty: 35,
+      avgUnitCostKes: 280,
+      retailPriceKes: 420,
+      reorderThreshold: 5,
+      memberUids: allMembers,
+      createdByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const saleBatch = cashierDb.batch();
+  const saleRef = cashierDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_1");
+  saleBatch.set(saleRef, {
+    farmId: FARM_ID,
+    receiptNumber: "MF-1001",
+    customerName: "Walk-in Customer",
+    subtotalKes: 840,
+    discountKes: 0,
+    totalKes: 840,
+    cogsKes: 560,
+    paymentMethod: "mpesa",
+    mpesaCode: "SHX492KL10",
+    itemCount: 1,
+    itemsSummary: "Fresh Eggs Tray (30s) x2",
+    cashierUid: CASHIER_UID,
+    cashierName: "Grace Achieng",
+    voided: false,
+    memberUids: allMembers,
+    createdByUid: CASHIER_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  saleBatch.set(saleRef.collection("items").doc("line_1"), {
+    farmId: FARM_ID,
+    saleId: "sale_1",
+    itemId: "item_eggs",
+    itemName: "Fresh Eggs Tray (30s)",
+    unit: "trays",
+    quantity: 2,
+    unitPriceKes: 420,
+    unitCostKes: 280,
+    lineTotalKes: 840,
+    lineCogsKes: 560,
+    memberUids: allMembers,
+    createdByUid: CASHIER_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  saleBatch.update(
+    cashierDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_eggs"),
+    {
+      retailQty: 18,
+      totalQty: 33,
+      updatedAt: pastDate(1000),
+    }
+  );
+  await assertSucceeds(saleBatch.commit());
+
+  // 3. Cashier cannot increase inventory or inject ghost fields or @DocumentId "id"
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_eggs").update({
+      retailQty: 100,
+      totalQty: 115,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_ghost").set({
+      id: "item_ghost",
+      farmId: FARM_ID,
+      sku: "GHOST",
+      name: "Ghost",
+      category: "retail_goods",
+      unit: "pcs",
+      centralStoreQty: 1,
+      poultryQty: 0,
+      cropQty: 0,
+      retailQty: 0,
+      totalQty: 1,
+      avgUnitCostKes: 10,
+      retailPriceKes: 20,
+      reorderThreshold: 1,
+      memberUids: allMembers,
+      createdByUid: OWNER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 4. Approval Workflow: Manager requests approval -> cannot self-approve -> Owner approves -> Terminal locked!
+  await assertSucceeds(
+    managerDb.collection("farms").doc(FARM_ID).collection("approvals").doc("apr_1").set({
+      farmId: FARM_ID,
+      requestType: "expense",
+      department: "poultry",
+      title: "Generator Repair",
+      details: "Urgent fuel pump repair",
+      amountKes: 12000,
+      paymentChannel: "mpesa",
+      mpesaCode: "SHX99102",
+      status: "pending",
+      requestedByUid: MANAGER_UID,
+      requestedByName: "Peter Kamau",
+      memberUids: allMembers,
+      createdByUid: MANAGER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    managerDb.collection("farms").doc(FARM_ID).collection("approvals").doc("apr_1").update({
+      status: "approved",
+      reviewedByUid: MANAGER_UID,
+      reviewedByName: "Peter Kamau",
+      reviewNote: "Self approved",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("farms").doc(FARM_ID).collection("approvals").doc("apr_1").update({
+      status: "approved",
+      reviewedByUid: OWNER_UID,
+      reviewedByName: "Mary Wanjiku",
+      reviewNote: "Verified invoice",
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Terminal state lock: cannot flip back to rejected
+  await assertFails(
+    ownerDb.collection("farms").doc(FARM_ID).collection("approvals").doc("apr_1").update({
+      status: "rejected",
+      reviewedByUid: OWNER_UID,
+      reviewedByName: "Mary Wanjiku",
+      reviewNote: "Reversal",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 5. Audit Logs are strictly append-only (no edits to summary/action, no deletes)
+  await assertSucceeds(
+    cashierDb.collection("farms").doc(FARM_ID).collection("auditLogs").doc("log_1").set({
+      farmId: FARM_ID,
+      actorUid: CASHIER_UID,
+      actorName: "Grace Achieng",
+      actorRole: "cashier",
+      department: "retail_shop",
+      action: "SALE_COMPLETED",
+      entityType: "Sale",
+      entityId: "sale_1",
+      summary: "Completed receipt MF-1001 for KES 840",
+      memberUids: allMembers,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    ownerDb.collection("farms").doc(FARM_ID).collection("auditLogs").doc("log_1").update({
+      summary: "Tampered log",
+    })
+  );
+  await assertFails(
+    ownerDb.collection("farms").doc(FARM_ID).collection("auditLogs").doc("log_1").delete()
+  );
+
+  // 6. Query alignment & cross-farm isolation
+  await assertSucceeds(
+    supervisorDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("flocks")
+      .where("memberUids", "array-contains", SUPERVISOR_UID)
+      .get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").get()
+  );
+  await assertFails(
+    ownerDb
+      .collection("farms")
+      .doc(OTHER_FARM_ID)
+      .collection("flocks")
+      .doc("other_flock")
+      .get()
+  );
+  await assertFails(
+    ownerDb
+      .collection("farms")
+      .doc(OTHER_FARM_ID)
+      .collection("flocks")
+      .where("memberUids", "array-contains", OUTSIDER_UID)
+      .get()
+  );
+  const emptyCrossFarmSnap = await assertSucceeds(
+    ownerDb
+      .collection("farms")
+      .doc(OTHER_FARM_ID)
+      .collection("flocks")
+      .where("memberUids", "array-contains", OWNER_UID)
+      .get()
+  );
+  if (emptyCrossFarmSnap.size !== 0) {
+    throw new Error("Cross-farm query leaked unauthorized documents");
+  }
+  await assertFails(
+    outsiderDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("flocks")
+      .doc("flock_1")
+      .get()
+  );
+  await assertFails(
+    outsiderDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("flocks")
+      .where("memberUids", "array-contains", OWNER_UID)
+      .get()
+  );
+});

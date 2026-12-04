@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">MamaFarm</string>
+    <string name="currency_code">KES</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_pos">POS Shop</string>
+    <string name="nav_farm">Farm Ops</string>
+    <string name="nav_inventory">Inventory</string>
+    <string name="nav_more">More</string>
+</resources>

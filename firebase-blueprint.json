@@ -1,0 +1,558 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated staff user profile and active farm workspace pointer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "activeFarmId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Farm": {
+      "title": "Farm",
+      "description": "Top-level agribusiness workspace.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "location": { "type": "string" },
+        "currency": { "type": "string", "enum": ["KES"] },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "location", "currency", "ownerUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FarmInvite": {
+      "title": "FarmInvite",
+      "description": "Email-based staff role invitation for joining a farm workspace.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "farmName": { "type": "string" },
+        "farmOwnerUid": { "type": "string" },
+        "invitedEmail": { "type": "string" },
+        "role": { "type": "string", "enum": ["manager", "supervisor", "cashier", "accountant"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedByUid": { "type": "string" },
+        "invitedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "farmName", "farmOwnerUid", "invitedEmail", "role", "status", "invitedByUid", "invitedByName", "createdAt", "updatedAt"]
+    },
+    "FarmMember": {
+      "title": "FarmMember",
+      "description": "Staff membership and assigned role inside a farm workspace.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["owner", "manager", "supervisor", "cashier", "accountant"] },
+        "active": { "type": "boolean" },
+        "inviteId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "uid", "email", "displayName", "role", "active", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Flock": {
+      "title": "Flock",
+      "description": "Poultry flock batch with live bird counts and acquisition cost.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "name": { "type": "string" },
+        "birdType": { "type": "string", "enum": ["layers", "broilers", "kienyeji"] },
+        "houseName": { "type": "string" },
+        "initialCount": { "type": "integer" },
+        "currentCount": { "type": "integer" },
+        "totalMortality": { "type": "integer" },
+        "totalEggsUsable": { "type": "integer" },
+        "totalEggsRejected": { "type": "integer" },
+        "totalFeedCostKes": { "type": "number" },
+        "acquisitionCostKes": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "depleted"] },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "name", "birdType", "houseName", "initialCount", "currentCount", "totalMortality", "totalEggsUsable", "totalEggsRejected", "totalFeedCostKes", "acquisitionCostKes", "status", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PoultryLog": {
+      "title": "PoultryLog",
+      "description": "Daily egg production, feed issuance, mortality, or vaccination record.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "flockId": { "type": "string" },
+        "flockName": { "type": "string" },
+        "logType": { "type": "string", "enum": ["egg_collection", "feed_issue", "mortality", "health_treatment"] },
+        "eggsCollected": { "type": "integer" },
+        "eggsRejected": { "type": "integer" },
+        "usableEggs": { "type": "integer" },
+        "feedItemId": { "type": "string" },
+        "feedQty": { "type": "number" },
+        "mortalityCount": { "type": "integer" },
+        "costKes": { "type": "number" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "flockId", "flockName", "logType", "eggsCollected", "eggsRejected", "usableEggs", "feedQty", "mortalityCount", "costKes", "notes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Plot": {
+      "title": "Plot",
+      "description": "Farm land plot with acreage, soil type, and crop status.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "name": { "type": "string" },
+        "acreage": { "type": "number" },
+        "soilType": { "type": "string" },
+        "irrigationSource": { "type": "string" },
+        "status": { "type": "string", "enum": ["available", "planted", "fallow"] },
+        "activeCropId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "name", "acreage", "soilType", "irrigationSource", "status", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FarmingSeason": {
+      "title": "FarmingSeason",
+      "description": "Agricultural season window for crop planning and profitability tracking.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "name": { "type": "string" },
+        "startDateLabel": { "type": "string" },
+        "endDateLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["planned", "active", "closed"] },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "name", "startDateLabel", "endDateLabel", "status", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CropCycle": {
+      "title": "CropCycle",
+      "description": "Crop planting, production costs, and harvest performance record.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "cropName": { "type": "string" },
+        "variety": { "type": "string" },
+        "plotId": { "type": "string" },
+        "plotName": { "type": "string" },
+        "seasonId": { "type": "string" },
+        "seasonName": { "type": "string" },
+        "produceInventoryItemId": { "type": "string" },
+        "plantedDateLabel": { "type": "string" },
+        "expectedHarvestLabel": { "type": "string" },
+        "accumulatedCostKes": { "type": "number" },
+        "harvestedGrossQty": { "type": "number" },
+        "harvestedLossQty": { "type": "number" },
+        "usableYieldQty": { "type": "number" },
+        "status": { "type": "string", "enum": ["planted", "growing", "harvested", "closed"] },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "cropName", "variety", "plotId", "plotName", "seasonId", "seasonName", "plantedDateLabel", "expectedHarvestLabel", "accumulatedCostKes", "harvestedGrossQty", "harvestedLossQty", "usableYieldQty", "status", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CropActivity": {
+      "title": "CropActivity",
+      "description": "Crop input application, field labor cost, or harvest log.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "cropId": { "type": "string" },
+        "cropName": { "type": "string" },
+        "activityType": { "type": "string", "enum": ["input_usage", "field_labor", "harvest"] },
+        "inventoryItemId": { "type": "string" },
+        "quantityUsed": { "type": "number" },
+        "costKes": { "type": "number" },
+        "harvestGrossQty": { "type": "number" },
+        "harvestLossQty": { "type": "number" },
+        "usableYieldQty": { "type": "number" },
+        "qualityGrade": { "type": "string" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "cropId", "cropName", "activityType", "quantityUsed", "costKes", "harvestGrossQty", "harvestLossQty", "usableYieldQty", "qualityGrade", "notes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Shared inventory item across central store, poultry, crops, and retail shop.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "sku": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["eggs", "crop_produce", "feed", "inputs", "retail_goods", "equipment"] },
+        "unit": { "type": "string" },
+        "centralStoreQty": { "type": "number" },
+        "poultryQty": { "type": "number" },
+        "cropQty": { "type": "number" },
+        "retailQty": { "type": "number" },
+        "totalQty": { "type": "number" },
+        "avgUnitCostKes": { "type": "number" },
+        "retailPriceKes": { "type": "number" },
+        "reorderThreshold": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "sku", "name", "category", "unit", "centralStoreQty", "poultryQty", "cropQty", "retailQty", "totalQty", "avgUnitCostKes", "retailPriceKes", "reorderThreshold", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable inventory ledger movement reconciling stock quantities.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["purchase", "egg_production", "crop_harvest", "feed_issue", "crop_input", "retail_sale", "transfer", "adjustment"] },
+        "department": { "type": "string", "enum": ["central_store", "poultry", "crops", "retail_shop"] },
+        "quantityDelta": { "type": "number" },
+        "unitCostKes": { "type": "number" },
+        "referenceId": { "type": "string" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "itemId", "itemName", "movementType", "department", "quantityDelta", "unitCostKes", "referenceId", "notes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "StockTransfer": {
+      "title": "StockTransfer",
+      "description": "Interdepartmental stock transfer without artificial consolidated revenue.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "sourceDepartment": { "type": "string", "enum": ["central_store", "poultry", "crops", "retail_shop"] },
+        "destinationDepartment": { "type": "string", "enum": ["central_store", "poultry", "crops", "retail_shop"] },
+        "quantity": { "type": "number" },
+        "unitCostKes": { "type": "number" },
+        "notes": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "itemId", "itemName", "sourceDepartment", "destinationDepartment", "quantity", "unitCostKes", "notes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Retail or wholesale customer with credit limit and receivable balance.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "customerType": { "type": "string", "enum": ["retail", "wholesale"] },
+        "creditLimitKes": { "type": "number" },
+        "balanceDueKes": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "name", "phone", "customerType", "creditLimitKes", "balanceDueKes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Farm and retail supplier with payable balance.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "category": { "type": "string" },
+        "balancePayableKes": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "name", "phone", "category", "balancePayableKes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Retail shop POS sale transaction with COGS, discount, and payment channel.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "subtotalKes": { "type": "number" },
+        "discountKes": { "type": "number" },
+        "totalKes": { "type": "number" },
+        "cogsKes": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "mpesa", "bank", "credit"] },
+        "mpesaCode": { "type": "string" },
+        "itemCount": { "type": "integer" },
+        "itemsSummary": { "type": "string" },
+        "cashierUid": { "type": "string" },
+        "cashierName": { "type": "string" },
+        "voided": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "receiptNumber", "customerName", "subtotalKes", "discountKes", "totalKes", "cogsKes", "paymentMethod", "itemCount", "itemsSummary", "cashierUid", "cashierName", "voided", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SaleLineItem": {
+      "title": "SaleLineItem",
+      "description": "Line item belonging to a retail POS sale.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "saleId": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "unit": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitPriceKes": { "type": "number" },
+        "unitCostKes": { "type": "number" },
+        "lineTotalKes": { "type": "number" },
+        "lineCogsKes": { "type": "number" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "saleId", "itemId", "itemName", "unit", "quantity", "unitPriceKes", "unitCostKes", "lineTotalKes", "lineCogsKes", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Farm or shop supply purchase from a supplier.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "supplierId": { "type": "string" },
+        "supplierName": { "type": "string" },
+        "itemId": { "type": "string" },
+        "itemName": { "type": "string" },
+        "quantity": { "type": "number" },
+        "unitCostKes": { "type": "number" },
+        "totalCostKes": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "mpesa", "bank", "credit"] },
+        "mpesaCode": { "type": "string" },
+        "paymentStatus": { "type": "string", "enum": ["paid", "unpaid"] },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "supplierId", "supplierName", "itemId", "itemName", "quantity", "unitCostKes", "totalCostKes", "paymentMethod", "paymentStatus", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Posted accounting transaction tagged by department and payment channel.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "entryType": { "type": "string", "enum": ["income", "expense", "cogs", "receivable_payment", "payable_payment"] },
+        "department": { "type": "string", "enum": ["poultry", "crops", "retail_shop", "general_farm"] },
+        "category": { "type": "string" },
+        "amountKes": { "type": "number" },
+        "channel": { "type": "string", "enum": ["cash", "mpesa", "bank", "credit", "inventory_cost"] },
+        "mpesaCode": { "type": "string" },
+        "description": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "entryType", "department", "category", "amountKes", "channel", "description", "referenceId", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ApprovalRequest": {
+      "title": "ApprovalRequest",
+      "description": "Approval workflow request for expenses, inventory write-offs, or high retail discounts.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "requestType": { "type": "string", "enum": ["expense", "stock_adjustment", "retail_discount"] },
+        "department": { "type": "string", "enum": ["poultry", "crops", "retail_shop", "general_farm"] },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "amountKes": { "type": "number" },
+        "targetItemId": { "type": "string" },
+        "targetDepartment": { "type": "string" },
+        "quantityDelta": { "type": "number" },
+        "paymentChannel": { "type": "string" },
+        "mpesaCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "requestedByUid": { "type": "string" },
+        "requestedByName": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "reviewedByName": { "type": "string" },
+        "reviewNote": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "requestType", "department", "title", "details", "amountKes", "status", "requestedByUid", "requestedByName", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "FarmTask": {
+      "title": "FarmTask",
+      "description": "Scheduled farm or shop task with due date, priority, and reminder flag.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "department": { "type": "string", "enum": ["poultry", "crops", "retail_shop", "general_farm"] },
+        "assignedToUid": { "type": "string" },
+        "assignedToName": { "type": "string" },
+        "dueDateMillis": { "type": "integer" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] },
+        "reminderEnabled": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "title", "notes", "department", "assignedToUid", "assignedToName", "dueDateMillis", "priority", "status", "reminderEnabled", "memberUids", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational and financial audit trail.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "department": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "actorUid", "actorName", "actorRole", "department", "action", "entityType", "entityId", "summary", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and active workspace pointer."
+    },
+    "/farmInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/FarmInvite" },
+      "description": "Pending and processed staff invitations."
+    },
+    "/farms/{farmId}": {
+      "schema": { "$ref": "#/entities/Farm" },
+      "description": "Agribusiness workspace root documents."
+    },
+    "/farms/{farmId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FarmMember" },
+      "description": "Staff roles and active membership per farm."
+    },
+    "/farms/{farmId}/flocks/{flockId}": {
+      "schema": { "$ref": "#/entities/Flock" },
+      "description": "Poultry flocks."
+    },
+    "/farms/{farmId}/poultryLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PoultryLog" },
+      "description": "Daily poultry egg, feed, mortality, and health logs."
+    },
+    "/farms/{farmId}/plots/{plotId}": {
+      "schema": { "$ref": "#/entities/Plot" },
+      "description": "Land and plot registry."
+    },
+    "/farms/{farmId}/seasons/{seasonId}": {
+      "schema": { "$ref": "#/entities/FarmingSeason" },
+      "description": "Farming seasons."
+    },
+    "/farms/{farmId}/crops/{cropId}": {
+      "schema": { "$ref": "#/entities/CropCycle" },
+      "description": "Crop cycles linked to plots and seasons."
+    },
+    "/farms/{farmId}/cropActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/CropActivity" },
+      "description": "Crop inputs, labor, and harvest logs."
+    },
+    "/farms/{farmId}/inventoryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Shared multi-department inventory items."
+    },
+    "/farms/{farmId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Reconciled stock movement ledger."
+    },
+    "/farms/{farmId}/stockTransfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StockTransfer" },
+      "description": "Interdepartmental stock transfers."
+    },
+    "/farms/{farmId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Retail and wholesale customers."
+    },
+    "/farms/{farmId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Farm and shop suppliers."
+    },
+    "/farms/{farmId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Retail shop POS sales."
+    },
+    "/farms/{farmId}/sales/{saleId}/items/{lineId}": {
+      "schema": { "$ref": "#/entities/SaleLineItem" },
+      "description": "Retail shop sale line items."
+    },
+    "/farms/{farmId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Supply purchases."
+    },
+    "/farms/{farmId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Accounting ledger entries."
+    },
+    "/farms/{farmId}/approvals/{approvalId}": {
+      "schema": { "$ref": "#/entities/ApprovalRequest" },
+      "description": "Approval workflow requests."
+    },
+    "/farms/{farmId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/FarmTask" },
+      "description": "Tasks, schedule, and reminders."
+    },
+    "/farms/{farmId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational audit logs."
+    }
+  }
+}

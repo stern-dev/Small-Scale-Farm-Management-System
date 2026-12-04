@@ -1,0 +1,213 @@
+package com.example.domain.logic
+
+import com.example.domain.model.CropCycle
+import com.example.domain.model.Customer
+import com.example.domain.model.Department
+import com.example.domain.model.Flock
+import com.example.domain.model.InventoryItem
+import com.example.domain.model.LedgerEntry
+import com.example.domain.model.PaymentMethod
+import com.example.domain.model.Sale
+import com.example.domain.model.Supplier
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.roundToLong
+
+data class CartLine(
+    val item: InventoryItem,
+    val quantity: Double
+) {
+    val lineTotalKes: Double get() = quantity * item.retailPriceKes
+    val lineCogsKes: Double get() = quantity * item.avgUnitCostKes
+}
+
+data class CartSummary(
+    val subtotalKes: Double,
+    val discountKes: Double,
+    val discountPercent: Double,
+    val netTotalKes: Double,
+    val totalCogsKes: Double,
+    val grossMarginKes: Double,
+    val grossMarginPercent: Double
+)
+
+data class WalletBalances(
+    val cashKes: Double,
+    val mpesaKes: Double,
+    val bankKes: Double,
+    val receivablesKes: Double,
+    val payablesKes: Double,
+    val inventoryValuationKes: Double
+) {
+    val liquidTotalKes: Double get() = cashKes + mpesaKes + bankKes
+}
+
+data class DepartmentPnl(
+    val department: Department,
+    val revenueKes: Double,
+    val cogsKes: Double,
+    val expensesKes: Double
+) {
+    val netProfitKes: Double get() = revenueKes - cogsKes - expensesKes
+}
+
+data class ConsolidatedPnl(
+    val departments: List<DepartmentPnl>,
+    val totalRevenueKes: Double,
+    val totalCogsKes: Double,
+    val totalExpensesKes: Double
+) {
+    val netProfitKes: Double get() = totalRevenueKes - totalCogsKes - totalExpensesKes
+}
+
+object BusinessCalculations {
+
+    fun calculateCartSummary(lines: List<CartLine>, discountKes: Double): CartSummary {
+        val subtotal = lines.sumOf { it.lineTotalKes }
+        val clampedDiscount = discountKes.coerceIn(0.0, subtotal)
+        val discountPct = if (subtotal > 0.0) (clampedDiscount / subtotal) * 100.0 else 0.0
+        val netTotal = (subtotal - clampedDiscount).coerceAtLeast(0.0)
+        val cogs = lines.sumOf { it.lineCogsKes }
+        val margin = netTotal - cogs
+        val marginPct = if (netTotal > 0.0) (margin / netTotal) * 100.0 else 0.0
+        return CartSummary(
+            subtotalKes = roundCurrency(subtotal),
+            discountKes = roundCurrency(clampedDiscount),
+            discountPercent = discountPct,
+            netTotalKes = roundCurrency(netTotal),
+            totalCogsKes = roundCurrency(cogs),
+            grossMarginKes = roundCurrency(margin),
+            grossMarginPercent = marginPct
+        )
+    }
+
+    fun calculateWeightedAverageUnitCost(
+        existingQty: Double,
+        existingAvgCostKes: Double,
+        addedQty: Double,
+        addedUnitCostKes: Double
+    ): Double {
+        if (addedQty <= 0.0) return existingAvgCostKes
+        val safeOldQty = max(0.0, existingQty)
+        val totalQty = safeOldQty + addedQty
+        if (totalQty <= 0.0) return 0.0
+        val totalValue = (safeOldQty * existingAvgCostKes) + (addedQty * addedUnitCostKes)
+        return roundCurrency(totalValue / totalQty)
+    }
+
+    fun flockMortalityRatePercent(flock: Flock): Double {
+        if (flock.initialCount <= 0L) return 0.0
+        return (flock.totalMortality.toDouble() / flock.initialCount.toDouble()) * 100.0
+    }
+
+    fun flockLayingRatePercent(usableEggsTodayOrTotal: Long, currentBirdCount: Long): Double {
+        if (currentBirdCount <= 0L) return 0.0
+        return (usableEggsTodayOrTotal.toDouble() / currentBirdCount.toDouble()) * 100.0
+    }
+
+    fun feedCostPerUsableEgg(flock: Flock): Double {
+        if (flock.totalEggsUsable <= 0L) return 0.0
+        return flock.totalFeedCostKes / flock.totalEggsUsable.toDouble()
+    }
+
+    fun cropCostPerUsableUnit(crop: CropCycle): Double {
+        if (crop.usableYieldQty <= 0.0) return 0.0
+        return roundCurrency(crop.accumulatedCostKes / crop.usableYieldQty)
+    }
+
+    fun calculateInventoryValuation(items: List<InventoryItem>): Double =
+        roundCurrency(items.sumOf { it.totalQty * it.avgUnitCostKes })
+
+    fun calculateWalletBalances(
+        ledgerEntries: List<LedgerEntry>,
+        customers: List<Customer>,
+        suppliers: List<Supplier>,
+        inventoryItems: List<InventoryItem>
+    ): WalletBalances {
+        var cash = 0.0
+        var mpesa = 0.0
+        var bank = 0.0
+
+        ledgerEntries.forEach { entry ->
+            val signedDelta = when (entry.entryType) {
+                "income", "receivable_payment" -> entry.amountKes
+                "expense", "payable_payment" -> -entry.amountKes
+                else -> 0.0 // cogs & credit sales do not move cash/mpesa/bank directly
+            }
+            when (entry.channel) {
+                PaymentMethod.CASH.wire -> cash += signedDelta
+                PaymentMethod.MPESA.wire -> mpesa += signedDelta
+                PaymentMethod.BANK.wire -> bank += signedDelta
+            }
+        }
+
+        val receivables = customers.sumOf { it.balanceDueKes }
+        val payables = suppliers.sumOf { it.balancePayableKes }
+        val inventoryVal = calculateInventoryValuation(inventoryItems)
+
+        return WalletBalances(
+            cashKes = roundCurrency(cash),
+            mpesaKes = roundCurrency(mpesa),
+            bankKes = roundCurrency(bank),
+            receivablesKes = roundCurrency(receivables),
+            payablesKes = roundCurrency(payables),
+            inventoryValuationKes = inventoryVal
+        )
+    }
+
+    fun calculateConsolidatedPnl(ledgerEntries: List<LedgerEntry>): ConsolidatedPnl {
+        val depts = Department.entries.map { dept ->
+            val deptEntries = ledgerEntries.filter { it.department == dept.wire }
+            val revenue = deptEntries.filter { it.entryType == "income" }.sumOf { it.amountKes }
+            val cogs = deptEntries.filter { it.entryType == "cogs" }.sumOf { it.amountKes }
+            val expenses = deptEntries.filter { it.entryType == "expense" }.sumOf { it.amountKes }
+            DepartmentPnl(
+                department = dept,
+                revenueKes = roundCurrency(revenue),
+                cogsKes = roundCurrency(cogs),
+                expensesKes = roundCurrency(expenses)
+            )
+        }
+        return ConsolidatedPnl(
+            departments = depts,
+            totalRevenueKes = roundCurrency(depts.sumOf { it.revenueKes }),
+            totalCogsKes = roundCurrency(depts.sumOf { it.cogsKes }),
+            totalExpensesKes = roundCurrency(depts.sumOf { it.expensesKes })
+        )
+    }
+
+    fun calculateActiveSalesSummary(sales: List<Sale>): Pair<Double, Double> {
+        val active = sales.filter { !it.voided }
+        val revenue = roundCurrency(active.sumOf { it.totalKes })
+        val cogs = roundCurrency(active.sumOf { it.cogsKes })
+        return revenue to cogs
+    }
+
+    fun roundCurrency(value: Double): Double = (value * 100.0).roundToLong() / 100.0
+}
+
+object FormatUtils {
+    private val numberFormat = NumberFormat.getNumberInstance(Locale.US).apply {
+        minimumFractionDigits = 2
+        maximumFractionDigits = 2
+    }
+    private val qtyFormat = NumberFormat.getNumberInstance(Locale.US).apply {
+        minimumFractionDigits = 0
+        maximumFractionDigits = 2
+    }
+    private val dateTimeFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US)
+    private val dateFormat = SimpleDateFormat("dd MMM yyyy", Locale.US)
+
+    fun formatKes(amount: Double): String = "KES ${numberFormat.format(amount)}"
+
+    fun formatQty(qty: Double, unit: String): String = "${qtyFormat.format(qty)} $unit"
+
+    fun formatPercent(pct: Double): String = String.format(Locale.US, "%.1f%%", pct)
+
+    fun formatDateTime(millis: Long): String = dateTimeFormat.format(Date(millis))
+
+    fun formatDate(millis: Long): String = dateFormat.format(Date(millis))
+}
