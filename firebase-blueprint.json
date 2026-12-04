@@ -16,7 +16,7 @@
     },
     "Farm": {
       "title": "Farm",
-      "description": "Top-level agribusiness workspace.",
+      "description": "Top-level agribusiness workspace with per-farm Manager RBAC policy limits.",
       "type": "object",
       "properties": {
         "name": { "type": "string" },
@@ -24,6 +24,8 @@
         "currency": { "type": "string", "enum": ["KES"] },
         "ownerUid": { "type": "string" },
         "memberUids": { "type": "array" },
+        "managerDirectExpenseLimitKes": { "type": "number" },
+        "managerMaxDiscountPercent": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -31,13 +33,14 @@
     },
     "FarmInvite": {
       "title": "FarmInvite",
-      "description": "Email-based staff role invitation for joining a farm workspace.",
+      "description": "Pre-registered staff Google email and role assignment for joining a farm workspace.",
       "type": "object",
       "properties": {
         "farmId": { "type": "string" },
         "farmName": { "type": "string" },
         "farmOwnerUid": { "type": "string" },
         "invitedEmail": { "type": "string" },
+        "invitedName": { "type": "string" },
         "role": { "type": "string", "enum": ["manager", "supervisor", "cashier", "accountant"] },
         "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
         "invitedByUid": { "type": "string" },

@@ -49,6 +49,8 @@ class WorkspaceViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val autoClaimedInviteIds = mutableSetOf<String>()
+
     init {
         viewModelScope.launch {
             workspaceRepo.ensureUserProfile(currentUserId, userEmail, userDisplayName)
@@ -62,6 +64,14 @@ class WorkspaceViewModel(
     ) { profile, farms, incomingInvites ->
         Triple(profile, farms, incomingInvites)
     }.flatMapLatest { (profile, farms, incomingInvites) ->
+        if (profile != null && farms.isEmpty() && incomingInvites.size == 1) {
+            val singleInvite = incomingInvites.first()
+            if (autoClaimedInviteIds.add(singleInvite.id)) {
+                viewModelScope.launch {
+                    acceptInvite(singleInvite, autoOnboarded = true)
+                }
+            }
+        }
         val activeFarm = farms.firstOrNull { it.id == profile?.activeFarmId } ?: farms.firstOrNull()
         if (activeFarm == null) {
             flowOf(
@@ -79,7 +89,7 @@ class WorkspaceViewModel(
             val invitesFlow = if (activeFarm.ownerUid == currentUserId) {
                 workspaceRepo.observeFarmInvites(activeFarm.ownerUid, activeFarm.id)
             } else {
-                flowOf(emptyList())
+                workspaceRepo.observeInvitesCreatedBy(currentUserId, activeFarm.id)
             }
             combine(
                 workspaceRepo.observeFarmMembers(activeFarm.id, currentUserId),
@@ -131,26 +141,42 @@ class WorkspaceViewModel(
         }
     }
 
-    fun acceptInvite(invite: FarmInvite) {
+    fun acceptInvite(invite: FarmInvite, autoOnboarded: Boolean = false) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = workspaceRepo.acceptInvite(invite, userEmail, userDisplayName)
             _isBusy.value = false
+            val roleLabel = StaffRole.fromWire(invite.role).label
             _actionMessage.value = res.fold(
-                onSuccess = { "Joined ${invite.farmName} as ${StaffRole.fromWire(invite.role).label}." },
+                onSuccess = {
+                    if (autoOnboarded) {
+                        "Welcome! Pre-registered access linked to ${invite.farmName} as $roleLabel."
+                    } else {
+                        "Joined ${invite.farmName} as $roleLabel."
+                    }
+                },
                 onFailure = { it.localizedMessage ?: "Failed to accept invite." }
             )
         }
     }
 
-    fun inviteStaff(farm: Farm, email: String, role: StaffRole) {
+    fun inviteStaff(
+        farm: Farm,
+        email: String,
+        invitedName: String,
+        role: StaffRole,
+        actor: FarmMember
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = workspaceRepo.inviteStaffMember(farm, email, role, userDisplayName)
+            val res = workspaceRepo.inviteStaffMember(farm, email, invitedName, role, actor)
             _isBusy.value = false
             _actionMessage.value = res.fold(
-                onSuccess = { "Invited $email as ${role.label}." },
-                onFailure = { it.localizedMessage ?: "Failed to send invite." }
+                onSuccess = {
+                    val label = invitedName.trim().ifBlank { email.trim() }
+                    "Pre-registered $label as ${role.label}."
+                },
+                onFailure = { it.localizedMessage ?: "Failed to pre-register staff member." }
             )
         }
     }
@@ -200,6 +226,28 @@ class WorkspaceViewModel(
             _actionMessage.value = res.fold(
                 onSuccess = { "Updated ${targetMember.displayName} to ${newRole.label}." },
                 onFailure = { it.localizedMessage ?: "Failed to update staff member." }
+            )
+        }
+    }
+
+    fun updateManagerPolicyLimits(
+        farm: Farm,
+        actor: FarmMember,
+        directExpenseLimitKes: Double,
+        maxDiscountPercent: Double
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = workspaceRepo.updateManagerPolicyLimits(
+                farm = farm,
+                actor = actor,
+                directExpenseLimitKes = directExpenseLimitKes,
+                maxDiscountPercent = maxDiscountPercent
+            )
+            _isBusy.value = false
+            _actionMessage.value = res.fold(
+                onSuccess = { "Updated Farm Manager policy limits." },
+                onFailure = { it.localizedMessage ?: "Failed to update Manager limits." }
             )
         }
     }

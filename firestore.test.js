@@ -577,3 +577,76 @@ test("RBAC enforcement across POS, Poultry, Purchases, Approvals, and Audit Logs
       .get()
   );
 });
+
+test("Dynamic per-farm Manager limits, invitedName pre-registration, and deactivated staff lockout", async () => {
+  await seedFarmWithRoles();
+  const ts = pastDate();
+  const ownerDb = authCtx(OWNER_UID, "owner@mamafarm.ke").firestore();
+  const managerDb = authCtx(MANAGER_UID, "manager@mamafarm.ke").firestore();
+  const cashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke").firestore();
+
+  // Owner updates dynamic Manager limits cleanly
+  await assertSucceeds(
+    ownerDb.collection("farms").doc(FARM_ID).update({
+      managerDirectExpenseLimitKes: 60000,
+      managerMaxDiscountPercent: 30,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Manager cannot alter their own limits or set invalid discount > 100%
+  await assertFails(
+    managerDb.collection("farms").doc(FARM_ID).update({
+      managerDirectExpenseLimitKes: 500000,
+      managerMaxDiscountPercent: 80,
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    ownerDb.collection("farms").doc(FARM_ID).update({
+      managerMaxDiscountPercent: 120,
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Manager can pre-register a supervisor with invitedName
+  await assertSucceeds(
+    managerDb.collection("farmInvites").doc("inv_sup_pre").set({
+      farmId: FARM_ID,
+      farmName: "MamaFarm Nakuru",
+      farmOwnerUid: OWNER_UID,
+      invitedEmail: "newsup@mamafarm.ke",
+      invitedName: "Samuel Bett",
+      role: "supervisor",
+      status: "pending",
+      invitedByUid: MANAGER_UID,
+      invitedByName: "Peter Kamau",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner deactivates Cashier -> Cashier is immediately locked out of single reads & writes
+  await assertSucceeds(
+    ownerDb.collection("farms").doc(FARM_ID).collection("members").doc(CASHIER_UID).update({
+      role: "cashier",
+      active: false,
+      updatedAt: pastDate(600),
+    })
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("customers").doc("cust_x").set({
+      farmId: FARM_ID,
+      name: "Blocked Cust",
+      phone: "0700000000",
+      customerType: "retail",
+      creditLimitKes: 0,
+      balanceDueKes: 0,
+      memberUids: [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID],
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+

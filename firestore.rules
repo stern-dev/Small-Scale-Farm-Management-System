@@ -86,6 +86,8 @@ service cloud.firestore {
              data.location is string && data.location.size() <= 120 &&
              data.currency == 'KES' &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             (!('managerDirectExpenseLimitKes' in data) || (data.managerDirectExpenseLimitKes is number && data.managerDirectExpenseLimitKes >= 0 && data.managerDirectExpenseLimitKes <= 10000000)) &&
+             (!('managerMaxDiscountPercent' in data) || (data.managerMaxDiscountPercent is number && data.managerMaxDiscountPercent >= 0 && data.managerMaxDiscountPercent <= 100)) &&
              isValidMemberUids(data) &&
              (data.ownerUid in data.memberUids) &&
              isValidTs(data.createdAt) && isValidTs(data.updatedAt);
@@ -96,6 +98,7 @@ service cloud.firestore {
              data.farmName is string && data.farmName.size() >= 2 && data.farmName.size() <= 80 &&
              data.farmOwnerUid is string && data.farmOwnerUid.size() >= 1 && data.farmOwnerUid.size() <= 128 &&
              data.invitedEmail is string && data.invitedEmail.size() >= 3 && data.invitedEmail.size() <= 160 &&
+             (!('invitedName' in data) || (data.invitedName is string && data.invitedName.size() <= 80)) &&
              data.role in ['manager', 'supervisor', 'cashier', 'accountant'] &&
              data.status in ['pending', 'accepted', 'revoked'] &&
              data.invitedByUid is string && data.invitedByUid.size() >= 1 && data.invitedByUid.size() <= 128 &&
@@ -444,7 +447,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(inviteId) &&
                        incoming().keys().hasAll(['farmId', 'farmName', 'farmOwnerUid', 'invitedEmail', 'role', 'status', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['farmId', 'farmName', 'farmOwnerUid', 'invitedEmail', 'role', 'status', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['farmId', 'farmName', 'farmOwnerUid', 'invitedEmail', 'invitedName', 'role', 'status', 'invitedByUid', 'invitedByName', 'createdAt', 'updatedAt']) &&
                        incoming().invitedByUid == request.auth.uid &&
                        incoming().status == 'pending' &&
                        isValidFarmInvite(incoming()) &&
@@ -474,7 +477,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(farmId) &&
                        incoming().keys().hasAll(['name', 'location', 'currency', 'ownerUid', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['name', 'location', 'currency', 'ownerUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'location', 'currency', 'ownerUid', 'memberUids', 'managerDirectExpenseLimitKes', 'managerMaxDiscountPercent', 'createdAt', 'updatedAt']) &&
                        incoming().ownerUid == request.auth.uid &&
                        incoming().memberUids.size() == 1 &&
                        (request.auth.uid in incoming().memberUids) &&
@@ -485,6 +488,7 @@ service cloud.firestore {
                        incoming().ownerUid == existing().ownerUid &&
                        incoming().currency == existing().currency &&
                        incoming().createdAt == existing().createdAt && (
+                         (isFarmOwner(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'memberUids', 'managerDirectExpenseLimitKes', 'managerMaxDiscountPercent', 'updatedAt'])) ||
                          (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'memberUids', 'updatedAt'])) ||
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&

@@ -9,6 +9,7 @@ import com.example.domain.logic.RolePolicy
 import com.example.domain.model.CropCycle
 import com.example.domain.model.Customer
 import com.example.domain.model.Department
+import com.example.domain.model.Farm
 import com.example.domain.model.Flock
 import com.example.domain.model.InventoryCategory
 import com.example.domain.model.InventoryItem
@@ -58,6 +59,36 @@ class ExampleUnitTest {
         assertTrue(accountant.canExportReports)
         assertFalse(accountant.canOperatePos)
         assertFalse(accountant.canApproveRequests)
+    }
+
+    @Test
+    fun `dynamic per-farm manager limits override defaults while keeping other roles fixed`() {
+        val customFarm = Farm(
+            id = "f-custom",
+            name = "Eldoret Farm",
+            managerDirectExpenseLimitKes = 75_000.0,
+            managerMaxDiscountPercent = 12.5
+        )
+        val managerCaps = RolePolicy.capabilitiesFor(StaffRole.MANAGER, customFarm)
+        assertEquals(75_000.0, managerCaps.directExpenseLimitKes, 0.01)
+        assertEquals(12.5, managerCaps.maxPosDiscountPercent, 0.01)
+
+        // Cashier and Owner limits remain unaffected by Manager overrides
+        val cashierCaps = RolePolicy.capabilitiesFor(StaffRole.CASHIER, customFarm)
+        assertEquals(5.0, cashierCaps.maxPosDiscountPercent, 0.01)
+        assertEquals(0.0, cashierCaps.directExpenseLimitKes, 0.01)
+
+        val ownerCaps = RolePolicy.capabilitiesFor(StaffRole.OWNER, customFarm)
+        assertEquals(100.0, ownerCaps.maxPosDiscountPercent, 0.01)
+
+        // Out-of-bounds farm values are safely clamped
+        val clampedFarm = Farm(
+            managerDirectExpenseLimitKes = -500.0,
+            managerMaxDiscountPercent = 150.0
+        )
+        val clampedManager = RolePolicy.capabilitiesFor(StaffRole.MANAGER, clampedFarm)
+        assertEquals(0.0, clampedManager.directExpenseLimitKes, 0.01)
+        assertEquals(100.0, clampedManager.maxPosDiscountPercent, 0.01)
     }
 
     @Test

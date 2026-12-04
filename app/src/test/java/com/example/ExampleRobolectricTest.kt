@@ -31,8 +31,13 @@ import com.example.domain.model.InventoryItem
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.StaffRole
+import androidx.compose.ui.test.performTextReplacement
+import com.example.ui.screens.ActiveRbacSummaryCard
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.EditManagerLimitsDialog
+import com.example.ui.screens.ManagerLimitsPolicyCard
+import com.example.ui.screens.PreRegisterStaffDialog
 import com.example.ui.screens.WorkspaceSetupScreen
 import com.example.ui.theme.MamaFarmTheme
 import com.example.ui.viewmodel.FarmOperationalSnapshot
@@ -78,6 +83,7 @@ class ExampleRobolectricTest {
             id = "inv1",
             farmId = "farm1",
             farmName = "Eldoret Demo Farm",
+            invitedName = "Grace Wanjiku",
             invitedByName = "Mary",
             role = StaffRole.CASHIER.wire
         )
@@ -97,6 +103,8 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Eldoret Demo Farm").assertIsDisplayed()
+        composeRule.onNodeWithText("Pre-registered for Grace Wanjiku").assertIsDisplayed()
+        composeRule.onNodeWithTag("accept_invite_button_inv1").assertIsDisplayed()
         composeRule.onNodeWithTag("create_farm_submit_button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("create_farm_name_input").performScrollTo().performTextInput("MamaFarm Nakuru")
         composeRule.onNodeWithTag("create_farm_location_input").performScrollTo().performTextInput("Nakuru")
@@ -174,5 +182,120 @@ class ExampleRobolectricTest {
             )
             assertTrue(csv.contains(kind.title))
         }
+    }
+
+    @Test
+    fun `rbac summary and manager limits card show edit action only to owner and reflect dynamic limits`() {
+        val customFarm = Farm(
+            id = "f1",
+            name = "Nakuru Main",
+            ownerUid = "owner-uid",
+            managerDirectExpenseLimitKes = 45_000.0,
+            managerMaxDiscountPercent = 18.0
+        )
+        val manager = FarmMember(
+            uid = "mgr-uid",
+            email = "mgr@mamafarm.ke",
+            displayName = "David Manager",
+            role = StaffRole.MANAGER.wire,
+            active = true
+        )
+        val mgrCaps = RolePolicy.capabilitiesFor(manager.staffRole(), customFarm)
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                androidx.compose.foundation.layout.Column {
+                    ActiveRbacSummaryCard(member = manager, farm = customFarm, capabilities = mgrCaps)
+                    ManagerLimitsPolicyCard(
+                        farm = customFarm,
+                        isOwner = false,
+                        isBusy = false,
+                        onEditClick = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rbac_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithText("POS Max Discount: 18.0%").assertIsDisplayed()
+        composeRule.onNodeWithTag("manager_limits_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("edit_manager_limits_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun `owner sees edit button and manager limits dialog submits validated values`() {
+        val farm = Farm(
+            id = "f1",
+            name = "Nakuru Main",
+            ownerUid = "owner-uid",
+            managerDirectExpenseLimitKes = 25_000.0,
+            managerMaxDiscountPercent = 25.0
+        )
+        var savedExpense = 0.0
+        var savedDiscount = 0.0
+        var openEditDialog = false
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                androidx.compose.foundation.layout.Column {
+                    ManagerLimitsPolicyCard(
+                        farm = farm,
+                        isOwner = true,
+                        isBusy = false,
+                        onEditClick = { openEditDialog = true }
+                    )
+                    EditManagerLimitsDialog(
+                        farm = farm,
+                        isBusy = false,
+                        onDismiss = {},
+                        onSave = { exp, disc ->
+                            savedExpense = exp
+                            savedDiscount = disc
+                        }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_manager_limits_button").assertIsDisplayed().performClick()
+        assertTrue(openEditDialog)
+        composeRule.onNodeWithTag("manager_expense_limit_input").performTextReplacement("60000")
+        composeRule.onNodeWithTag("manager_discount_limit_input").performTextReplacement("15")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_manager_limits_button").assertIsEnabled().performClick()
+        assertEquals(60_000.0, savedExpense, 0.01)
+        assertEquals(15.0, savedDiscount, 0.01)
+    }
+
+    @Test
+    fun `pre-register staff dialog collects staff name, google email, and role`() {
+        val farm = Farm(id = "f1", name = "Nakuru Main", ownerUid = "owner-uid")
+        var invitedEmail = ""
+        var invitedName = ""
+        var invitedRole = StaffRole.CASHIER
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                PreRegisterStaffDialog(
+                    farm = farm,
+                    isBusy = false,
+                    onDismiss = {},
+                    onSubmit = { e, n, r ->
+                        invitedEmail = e
+                        invitedName = n
+                        invitedRole = r
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("preregister_name_input").performTextInput("John Supervisor")
+        composeRule.onNodeWithTag("preregister_email_input").performTextInput("john@gmail.com")
+        composeRule.onNodeWithText("Supervisor").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_preregister_button").assertIsEnabled().performClick()
+        assertEquals("john@gmail.com", invitedEmail)
+        assertEquals("John Supervisor", invitedName)
+        assertEquals(StaffRole.SUPERVISOR, invitedRole)
     }
 }

@@ -1,5 +1,6 @@
 package com.example.domain.logic
 
+import com.example.domain.model.Farm
 import com.example.domain.model.StaffRole
 
 data class RoleCapabilities(
@@ -25,7 +26,7 @@ data class RoleCapabilities(
 )
 
 object RolePolicy {
-    fun capabilitiesFor(role: StaffRole): RoleCapabilities = when (role) {
+    fun capabilitiesFor(role: StaffRole, farm: Farm? = null): RoleCapabilities = when (role) {
         StaffRole.OWNER -> RoleCapabilities(
             role = role,
             canManageStaff = true,
@@ -56,12 +57,12 @@ object RolePolicy {
             canTransferStock = true,
             canOperatePos = true,
             canVoidSale = true,
-            maxPosDiscountPercent = 25.0,
+            maxPosDiscountPercent = farm?.managerMaxDiscountPercent?.coerceIn(0.0, 100.0) ?: 25.0,
             canManagePurchases = true,
             canManageSuppliers = true,
             canManageCustomers = true,
             canRecordDirectExpense = true,
-            directExpenseLimitKes = 25_000.0,
+            directExpenseLimitKes = farm?.managerDirectExpenseLimitKes?.coerceIn(0.0, 10_000_000.0) ?: 25_000.0,
             canViewFinancials = true,
             canViewAuditLogs = true,
             canApproveRequests = true,

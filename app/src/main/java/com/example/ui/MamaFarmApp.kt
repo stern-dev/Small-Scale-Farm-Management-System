@@ -192,11 +192,17 @@ fun MamaFarmRootApp() {
                         onSignOut = { signOut(credentialManager, scope) }
                     )
                 } else if (!currentMember.active) {
-                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .testTag("account_disabled_card"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         EmptyStateCard(
                             icon = Icons.Default.Group,
-                            title = "Account Disabled",
-                            description = "Your staff access in ${activeFarm.name} has been paused by the Owner.",
+                            title = "Staff Access Disabled",
+                            description = "Access for ${currentMember.email} (${currentMember.staffRole().label}) in ${activeFarm.name} has been paused by the Owner.",
                             actionLabel = "Sign Out",
                             onAction = { signOut(credentialManager, scope) }
                         )
@@ -249,7 +255,13 @@ private fun MamaFarmShell(
     farmDataVm: FarmDataViewModel,
     onSignOut: () -> Unit
 ) {
-    val capabilities = remember(member.role) { RolePolicy.capabilitiesFor(member.staffRole()) }
+    val capabilities = remember(
+        member.role,
+        farm.managerDirectExpenseLimitKes,
+        farm.managerMaxDiscountPercent
+    ) {
+        RolePolicy.capabilitiesFor(member.staffRole(), farm)
+    }
     val farmUiState by farmDataVm.uiState.collectAsStateWithLifecycle()
     val cartQuantities by farmDataVm.cartQuantities.collectAsStateWithLifecycle()
     val selectedReceipt by farmDataVm.selectedSaleReceipt.collectAsStateWithLifecycle()

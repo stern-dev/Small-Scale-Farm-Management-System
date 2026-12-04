@@ -1,5 +1,7 @@
 package com.example.data.firebase
 
+import com.example.domain.logic.BusinessCalculations
+import com.example.domain.model.Department
 import com.example.domain.model.Farm
 import com.example.domain.model.FarmInvite
 import com.example.domain.model.FarmMember
@@ -118,6 +120,22 @@ class WorkspaceRepository(private val db: FirebaseFirestore) {
                 throw error
             }
 
+    fun observeInvitesCreatedBy(creatorUid: String, farmId: String): Flow<List<FarmInvite>> =
+        db.collection("farmInvites")
+            .whereEqualTo("invitedByUid", creatorUid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(FarmInvite::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.farmId == farmId }
+            }
+            .catch { error ->
+                val root = unwrapFirestoreFailure(error)
+                if (auth.currentUser != null) {
+                    handleFirestoreError(root, OperationType.LIST, "farmInvites")
+                }
+                throw error
+            }
+
     fun observeFarmMembers(farmId: String, uid: String): Flow<List<FarmMember>> =
         db.collection("farms").document(farmId).collection("members")
             .whereArrayContains("memberUids", uid)
@@ -156,6 +174,8 @@ class WorkspaceRepository(private val db: FirebaseFirestore) {
                     "currency" to "KES",
                     "ownerUid" to uid,
                     "memberUids" to listOf(uid),
+                    "managerDirectExpenseLimitKes" to 25_000.0,
+                    "managerMaxDiscountPercent" to 25.0,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -212,29 +232,52 @@ class WorkspaceRepository(private val db: FirebaseFirestore) {
     suspend fun inviteStaffMember(
         farm: Farm,
         invitedEmail: String,
+        invitedName: String?,
         role: StaffRole,
-        invitedByName: String
+        actor: FarmMember
     ): Result<Unit> {
         val uid = requireUserId()
+        check(actor.uid == uid && actor.active) { "Active staff session required." }
         val emailLower = invitedEmail.trim().lowercase()
         require(emailLower.contains("@") && emailLower.length in 3..160) { "Enter a valid staff Google email." }
         require(role != StaffRole.OWNER) { "Invites cannot grant Owner role." }
         val inviteRef = db.collection("farmInvites").document()
+        val auditRef = db.collection("farms").document(farm.id).collection("auditLogs").document()
         return try {
-            inviteRef.set(
+            val cleanInvitedName = invitedName?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
+            val inviteMap = mutableMapOf<String, Any>(
+                "farmId" to farm.id,
+                "farmName" to farm.name,
+                "farmOwnerUid" to farm.ownerUid,
+                "invitedEmail" to emailLower,
+                "role" to role.wire,
+                "status" to "pending",
+                "invitedByUid" to uid,
+                "invitedByName" to actor.displayName.trim().ifBlank { "Farm Admin" }.take(80),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            cleanInvitedName?.let { inviteMap["invitedName"] = it }
+
+            val batch = db.batch()
+            batch.set(inviteRef, inviteMap)
+            batch.set(
+                auditRef,
                 mapOf(
                     "farmId" to farm.id,
-                    "farmName" to farm.name,
-                    "farmOwnerUid" to farm.ownerUid,
-                    "invitedEmail" to emailLower,
-                    "role" to role.wire,
-                    "status" to "pending",
-                    "invitedByUid" to uid,
-                    "invitedByName" to invitedByName.trim().ifBlank { "Farm Admin" }.take(80),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                    "actorUid" to uid,
+                    "actorName" to actor.displayName.trim().ifBlank { "Farm Admin" }.take(80),
+                    "actorRole" to actor.role,
+                    "department" to Department.GENERAL_FARM.wire,
+                    "action" to "STAFF_PREREGISTERED",
+                    "entityType" to "FarmInvite",
+                    "entityId" to inviteRef.id,
+                    "summary" to "Pre-registered ${cleanInvitedName ?: emailLower} ($emailLower) as ${role.label}",
+                    "memberUids" to farm.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -277,7 +320,10 @@ class WorkspaceRepository(private val db: FirebaseFirestore) {
                 ?.filterIsInstance<String>()
                 ?: emptyList()
             val updatedMemberUids = (existingMembers + uid).distinct()
-            val safeName = userDisplayName.trim().ifBlank { userEmail.substringBefore("@") }.take(80)
+            val safeName = userDisplayName.trim()
+                .ifBlank { invite.invitedName?.trim().orEmpty() }
+                .ifBlank { userEmail.substringBefore("@") }
+                .take(80)
 
             val batch = db.batch()
             batch.update(
@@ -419,6 +465,62 @@ class WorkspaceRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, memberRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateManagerPolicyLimits(
+        farm: Farm,
+        actor: FarmMember,
+        directExpenseLimitKes: Double,
+        maxDiscountPercent: Double
+    ): Result<Unit> {
+        val uid = requireUserId()
+        check(farm.ownerUid == uid && actor.uid == uid && actor.active) {
+            "Only the Farm Owner can update Farm Manager limits."
+        }
+        require(directExpenseLimitKes in 0.0..10_000_000.0) {
+            "Direct expense limit must be between KES 0 and KES 10,000,000."
+        }
+        require(maxDiscountPercent in 0.0..100.0) {
+            "POS discount limit must be between 0% and 100%."
+        }
+        val farmRef = db.collection("farms").document(farm.id)
+        val auditRef = farmRef.collection("auditLogs").document()
+        val cleanExpense = BusinessCalculations.roundCurrency(directExpenseLimitKes)
+        val cleanDiscount = BusinessCalculations.roundCurrency(maxDiscountPercent)
+        return try {
+            val batch = db.batch()
+            batch.update(
+                farmRef,
+                mapOf(
+                    "managerDirectExpenseLimitKes" to cleanExpense,
+                    "managerMaxDiscountPercent" to cleanDiscount,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                auditRef,
+                mapOf(
+                    "farmId" to farm.id,
+                    "actorUid" to uid,
+                    "actorName" to actor.displayName.trim().ifBlank { "Owner" }.take(80),
+                    "actorRole" to actor.role,
+                    "department" to Department.GENERAL_FARM.wire,
+                    "action" to "MANAGER_LIMITS_UPDATED",
+                    "entityType" to "Farm",
+                    "entityId" to farm.id,
+                    "summary" to "Updated Manager limits: Direct Expense KES $cleanExpense, Max POS Discount $cleanDiscount%",
+                    "memberUids" to farm.memberUids,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, farmRef.path)
             Result.failure(e)
         }
     }

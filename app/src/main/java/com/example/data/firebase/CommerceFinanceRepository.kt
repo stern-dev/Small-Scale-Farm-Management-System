@@ -8,6 +8,7 @@ import com.example.domain.model.ApprovalStatus
 import com.example.domain.model.ApprovalType
 import com.example.domain.model.Customer
 import com.example.domain.model.Department
+import com.example.domain.model.Farm
 import com.example.domain.model.FarmMember
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.PaymentMethod
@@ -38,7 +39,7 @@ class CommerceFinanceRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun completePosSale(
-        farmId: String,
+        farm: Farm,
         actor: FarmMember,
         memberUids: List<String>,
         cartLines: List<CartLine>,
@@ -48,11 +49,12 @@ class CommerceFinanceRepository(private val db: FirebaseFirestore) {
         customerId: String?,
         customerName: String
     ): Result<String> {
+        val farmId = farm.id
         val farmRef = db.collection("farms").document(farmId)
         val saleRef = farmRef.collection("sales").document()
         return try {
             val uid = requireActorUid(actor)
-            val caps = RolePolicy.capabilitiesFor(actor.staffRole())
+            val caps = RolePolicy.capabilitiesFor(actor.staffRole(), farm)
             check(caps.canOperatePos) { "Your role cannot process retail POS sales." }
             require(cartLines.isNotEmpty()) { "Cart cannot be empty." }
             val summary = BusinessCalculations.calculateCartSummary(cartLines, discountKes)
@@ -778,7 +780,7 @@ class CommerceFinanceRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun recordDirectExpense(
-        farmId: String,
+        farm: Farm,
         actor: FarmMember,
         memberUids: List<String>,
         department: Department,
@@ -788,11 +790,12 @@ class CommerceFinanceRepository(private val db: FirebaseFirestore) {
         mpesaCode: String?,
         description: String
     ): Result<Unit> {
+        val farmId = farm.id
         val farmRef = db.collection("farms").document(farmId)
         val ledgerRef = farmRef.collection("ledgerEntries").document()
         return try {
             val uid = requireActorUid(actor)
-            val caps = RolePolicy.capabilitiesFor(actor.staffRole())
+            val caps = RolePolicy.capabilitiesFor(actor.staffRole(), farm)
             check(caps.canRecordDirectExpense) { "Your role must submit expenses for approval." }
             require(amountKes > 0.0) { "Amount must be positive." }
             require(amountKes <= caps.directExpenseLimitKes) {

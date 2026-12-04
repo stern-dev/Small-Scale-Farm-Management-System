@@ -426,8 +426,10 @@ private fun TeamWorkspaceTab(
     onSignOut: () -> Unit
 ) {
     var showInviteDialog by remember { mutableStateOf(false) }
+    var showManagerLimitsDialog by remember { mutableStateOf(false) }
     var showNewFarmDialog by remember { mutableStateOf(false) }
     var editMemberTarget by remember { mutableStateOf<FarmMember?>(null) }
+    val isOwner = farm.ownerUid == member.uid
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -435,11 +437,26 @@ private fun TeamWorkspaceTab(
     ) {
         item {
             Spacer(Modifier.height(6.dp))
+            ActiveRbacSummaryCard(
+                member = member,
+                farm = farm,
+                capabilities = capabilities
+            )
+        }
+        item {
+            ManagerLimitsPolicyCard(
+                farm = farm,
+                isOwner = isOwner,
+                isBusy = isBusy,
+                onEditClick = { showManagerLimitsDialog = true }
+            )
+        }
+        item {
             SectionHeader(
                 title = "Active Team",
                 subtitle = "${members.size} member(s) in ${farm.name}",
-                actionLabel = if (capabilities.canManageStaff && farm.ownerUid == member.uid) "+ Invite Staff" else null,
-                onAction = if (capabilities.canManageStaff && farm.ownerUid == member.uid) ({ showInviteDialog = true }) else null
+                actionLabel = if (capabilities.canManageStaff) "+ Pre-Register" else null,
+                onAction = if (capabilities.canManageStaff) ({ showInviteDialog = true }) else null
             )
         }
         if (capabilities.canManageStaff && members.size > 1) {
@@ -473,7 +490,7 @@ private fun TeamWorkspaceTab(
                             if (!m.active) StatusPill("DISABLED", CrimsonError)
                         }
                     }
-                    if (capabilities.canManageStaff && m.uid != farm.ownerUid) {
+                    if (isOwner && m.uid != farm.ownerUid) {
                         OutlinedButton(
                             onClick = { editMemberTarget = m },
                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -484,7 +501,7 @@ private fun TeamWorkspaceTab(
         }
 
         if (farmInvites.isNotEmpty()) {
-            item { SectionHeader(title = "Pending Staff Invites") }
+            item { SectionHeader(title = "Pre-Registered Staff (Pending Login)") }
             items(farmInvites, key = { it.id }) { inv ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -496,11 +513,22 @@ private fun TeamWorkspaceTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(inv.invitedEmail, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text("Role: ${StaffRole.fromWire(inv.role).label}", style = MaterialTheme.typography.bodySmall, color = AmberWarning)
+                            val titleText = if (!inv.invitedName.isNullOrBlank()) {
+                                "${inv.invitedName} • ${inv.invitedEmail}"
+                            } else {
+                                inv.invitedEmail
+                            }
+                            Text(titleText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Role: ${StaffRole.fromWire(inv.role).label} • ${inv.status.uppercase()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (inv.status == "pending") AmberWarning else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        TextButton(onClick = { workspaceViewModel.revokeInvite(inv.id) }) {
-                            Text("Revoke", color = CrimsonError)
+                        if (inv.status == "pending") {
+                            TextButton(onClick = { workspaceViewModel.revokeInvite(inv.id) }) {
+                                Text("Revoke", color = CrimsonError)
+                            }
                         }
                     }
                 }
@@ -577,28 +605,26 @@ private fun TeamWorkspaceTab(
     }
 
     if (showInviteDialog) {
-        var email by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf(StaffRole.CASHIER) }
-        val assignableRoles = StaffRole.entries.filter { it != StaffRole.OWNER }
-        AlertDialog(
-            onDismissRequest = { showInviteDialog = false },
-            title = { Text("Invite Staff Member") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Google Account Email") }, singleLine = true)
-                    FilterChipRow(assignableRoles, role, { it.label }, { role = it })
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        workspaceViewModel.inviteStaff(farm, email, role)
-                        showInviteDialog = false
-                    },
-                    enabled = !isBusy && email.contains("@")
-                ) { Text("Send Invite") }
-            },
-            dismissButton = { TextButton(onClick = { showInviteDialog = false }) { Text("Cancel") } }
+        PreRegisterStaffDialog(
+            farm = farm,
+            isBusy = isBusy,
+            onDismiss = { showInviteDialog = false },
+            onSubmit = { email, invitedName, role ->
+                workspaceViewModel.inviteStaff(farm, email, invitedName, role, member)
+                showInviteDialog = false
+            }
+        )
+    }
+
+    if (showManagerLimitsDialog && isOwner) {
+        EditManagerLimitsDialog(
+            farm = farm,
+            isBusy = isBusy,
+            onDismiss = { showManagerLimitsDialog = false },
+            onSave = { expenseLimitKes, discountPercent ->
+                workspaceViewModel.updateManagerPolicyLimits(farm, member, expenseLimitKes, discountPercent)
+                showManagerLimitsDialog = false
+            }
         )
     }
 

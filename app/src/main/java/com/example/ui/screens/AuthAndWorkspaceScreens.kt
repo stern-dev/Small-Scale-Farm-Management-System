@@ -305,7 +305,7 @@ fun WorkspaceSetupScreen(
                 if (incomingInvites.isNotEmpty()) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f))
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -313,7 +313,14 @@ fun WorkspaceSetupScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Default.GroupAdd, contentDescription = null, tint = EmeraldPrimary)
-                                Text("Pending Team Invitations", style = MaterialTheme.typography.titleMedium)
+                                Column {
+                                    Text("Pre-Registered Farm Access", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Select a workspace below to claim your assigned staff role.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             incomingInvites.forEach { invite ->
                                 HorizontalDivider()
@@ -322,18 +329,36 @@ fun WorkspaceSetupScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         Text(invite.farmName, style = MaterialTheme.typography.titleSmall)
-                                        Text(
-                                            "Role: ${StaffRole.fromWire(invite.role).label} • Invited by ${invite.invitedByName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        if (!invite.invitedName.isNullOrBlank()) {
+                                            Text(
+                                                "Pre-registered for ${invite.invitedName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            StatusPill(StaffRole.fromWire(invite.role).label.uppercase(), EmeraldPrimary)
+                                            Text(
+                                                "by ${invite.invitedByName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                     Button(
                                         onClick = { onAcceptInvite(invite) },
                                         enabled = !isBusy,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("accept_invite_button_${invite.id}")
                                     ) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.size(6.dp))
@@ -342,6 +367,20 @@ fun WorkspaceSetupScreen(
                                 }
                             }
                         }
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Text(
+                            text = "Joining an existing farm? Ask your Farm Owner or Manager to pre-register $userEmail, then sign in again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                        )
                     }
                 }
 

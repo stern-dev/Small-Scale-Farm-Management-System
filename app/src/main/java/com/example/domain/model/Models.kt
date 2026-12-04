@@ -145,6 +145,8 @@ data class Farm(
     val currency: String = "KES",
     val ownerUid: String = "",
     val memberUids: List<String> = emptyList(),
+    val managerDirectExpenseLimitKes: Double = 25_000.0,
+    val managerMaxDiscountPercent: Double = 25.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -157,6 +159,7 @@ data class FarmInvite(
     val farmName: String = "",
     val farmOwnerUid: String = "",
     val invitedEmail: String = "",
+    val invitedName: String? = null,
     val role: String = StaffRole.CASHIER.wire,
     val status: String = "pending",
     val invitedByUid: String = "",

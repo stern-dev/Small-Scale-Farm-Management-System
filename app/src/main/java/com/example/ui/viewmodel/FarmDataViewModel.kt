@@ -260,7 +260,7 @@ class FarmDataViewModel(
         viewModelScope.launch {
             _isSubmitting.value = true
             val res = commerceRepo.completePosSale(
-                farmId = farm.id,
+                farm = farm,
                 actor = actor,
                 memberUids = farm.memberUids,
                 cartLines = lines,
@@ -409,7 +409,7 @@ class FarmDataViewModel(
         farm: Farm, actor: FarmMember, dept: Department, category: String,
         amountKes: Double, channel: PaymentMethod, mpesaCode: String?, description: String
     ) = runMutation("Expense posted to ledger.") {
-        commerceRepo.recordDirectExpense(farm.id, actor, farm.memberUids, dept, category, amountKes, channel, mpesaCode, description)
+        commerceRepo.recordDirectExpense(farm, actor, farm.memberUids, dept, category, amountKes, channel, mpesaCode, description)
     }
 
     fun submitApprovalRequest(
