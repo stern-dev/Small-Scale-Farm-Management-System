@@ -12,6 +12,7 @@ import com.example.domain.model.InventoryItem
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Plot
 import com.example.domain.model.StockLocation
+import com.example.domain.model.TransferReason
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FieldValue
@@ -41,7 +42,8 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         acquisitionCostKes: Double,
         recordAcquisitionExpense: Boolean,
         paymentMethod: PaymentMethod,
-        mpesaCode: String?
+        mpesaCode: String?,
+        defaultProduceItemId: String? = null
     ): Result<String> {
         val farmRef = db.collection("farms").document(farmId)
         val flockRef = farmRef.collection("flocks").document()
@@ -57,28 +59,32 @@ class ProductionRepository(private val db: FirebaseFirestore) {
             require(initialCount in 1L..1_000_000L) { "Initial bird count must be at least 1." }
             require(acquisitionCostKes >= 0.0) { "Acquisition cost cannot be negative." }
 
-            val batch = db.batch()
-            batch.set(
-                flockRef,
-                mapOf(
-                    "farmId" to farmId,
-                    "name" to cleanName,
-                    "birdType" to birdType.wire,
-                    "houseName" to cleanHouse,
-                    "initialCount" to initialCount,
-                    "currentCount" to initialCount,
-                    "totalMortality" to 0L,
-                    "totalEggsUsable" to 0L,
-                    "totalEggsRejected" to 0L,
-                    "totalFeedCostKes" to 0.0,
-                    "acquisitionCostKes" to BusinessCalculations.roundCurrency(acquisitionCostKes),
-                    "status" to "active",
-                    "memberUids" to memberUids,
-                    "createdByUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val flockMap = mutableMapOf<String, Any>(
+                "farmId" to farmId,
+                "name" to cleanName,
+                "birdType" to birdType.wire,
+                "houseName" to cleanHouse,
+                "initialCount" to initialCount,
+                "currentCount" to initialCount,
+                "totalMortality" to 0L,
+                "totalBirdsHarvested" to 0L,
+                "totalMeatYieldKg" to 0.0,
+                "totalEggsUsable" to 0L,
+                "totalEggsRejected" to 0L,
+                "totalFeedCostKes" to 0.0,
+                "acquisitionCostKes" to BusinessCalculations.roundCurrency(acquisitionCostKes),
+                "status" to "active",
+                "memberUids" to memberUids,
+                "createdByUid" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            defaultProduceItemId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                flockMap["defaultProduceItemId"] = it
+            }
+
+            val batch = db.batch()
+            batch.set(flockRef, flockMap)
             if (recordAcquisitionExpense && acquisitionCostKes > 0.0) {
                 val ledgerRef = farmRef.collection("ledgerEntries").document()
                 val ledgerMap = mutableMapOf<String, Any>(
@@ -130,6 +136,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         eggsRejected: Long,
         targetEggItemId: String?,
         inventoryCreditQty: Double,
+        autoTransferToRetail: Boolean = false,
         notes: String
     ): Result<Unit> {
         val farmRef = db.collection("farms").document(farmId)
@@ -153,6 +160,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                 val itemSnap = if (targetEggItemId != null && usableEggs > 0L) {
                     tx.get(farmRef.collection("inventoryItems").document(targetEggItemId))
                 } else null
+                val didAutoTransfer = autoTransferToRetail && itemSnap != null && targetEggItemId != null && usableEggs > 0L
 
                 val logRef = farmRef.collection("poultryLogs").document()
                 val logMap = mutableMapOf<String, Any>(
@@ -163,6 +171,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     "eggsCollected" to eggsCollected,
                     "eggsRejected" to eggsRejected,
                     "usableEggs" to usableEggs,
+                    "autoTransferredToRetail" to didAutoTransfer,
                     "feedQty" to 0.0,
                     "mortalityCount" to 0L,
                     "costKes" to 0.0,
@@ -172,30 +181,44 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (targetEggItemId != null && usableEggs > 0L) {
+                    logMap["produceInventoryItemId"] = targetEggItemId
+                    logMap["inventoryCreditQty"] = inventoryCreditQty
+                }
 
-                tx.update(
-                    flockRef,
-                    mapOf(
-                        "totalEggsUsable" to (flock.totalEggsUsable + usableEggs),
-                        "totalEggsRejected" to (flock.totalEggsRejected + eggsRejected),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val flockUpdates = mutableMapOf<String, Any>(
+                    "totalEggsUsable" to (flock.totalEggsUsable + usableEggs),
+                    "totalEggsRejected" to (flock.totalEggsRejected + eggsRejected),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (flock.defaultProduceItemId.isNullOrBlank() && !targetEggItemId.isNullOrBlank()) {
+                    flockUpdates["defaultProduceItemId"] = targetEggItemId
+                }
+                tx.update(flockRef, flockUpdates)
                 tx.set(logRef, logMap)
 
                 if (itemSnap != null && targetEggItemId != null && usableEggs > 0L) {
                     val item = itemSnap.toObject(InventoryItem::class.java)
                         ?: throw IllegalStateException("Target egg inventory item not found.")
-                    val newPoultryQty = item.poultryQty + inventoryCreditQty
                     val newTotalQty = item.totalQty + inventoryCreditQty
-                    tx.update(
-                        itemSnap.reference,
-                        mapOf(
-                            "poultryQty" to newPoultryQty,
-                            "totalQty" to newTotalQty,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val itemUpdates = mutableMapOf<String, Any>(
+                        "totalQty" to newTotalQty,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (didAutoTransfer) {
+                        itemUpdates["retailQty"] = item.retailQty + inventoryCreditQty
+                    } else {
+                        itemUpdates["poultryQty"] = item.poultryQty + inventoryCreditQty
+                    }
+                    if (item.sourceDepartment == Department.GENERAL_FARM.wire || item.sourceDepartment == Department.RETAIL_SHOP.wire) {
+                        itemUpdates["sourceDepartment"] = Department.POULTRY.wire
+                    }
+                    if (item.originBatchId.isNullOrBlank()) {
+                        itemUpdates["originBatchId"] = flock.id
+                        itemUpdates["originLabel"] = flock.name.take(80)
+                    }
+                    tx.update(itemSnap.reference, itemUpdates)
+
                     tx.set(
                         farmRef.collection("stockMovements").document(),
                         mapOf(
@@ -214,6 +237,64 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
+                    if (didAutoTransfer) {
+                        val transferRef = farmRef.collection("stockTransfers").document()
+                        tx.set(
+                            transferRef,
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetEggItemId,
+                                "itemName" to item.name,
+                                "sourceDepartment" to StockLocation.POULTRY.wire,
+                                "destinationDepartment" to StockLocation.RETAIL_SHOP.wire,
+                                "transferReason" to TransferReason.AUTO_HARVEST_TO_RETAIL.wire,
+                                "referenceId" to logRef.id,
+                                "quantity" to inventoryCreditQty,
+                                "unitCostKes" to item.avgUnitCostKes,
+                                "notes" to "Auto-transfer usable eggs from ${flock.name}".take(300),
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetEggItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.POULTRY.wire,
+                                "quantityDelta" to -inventoryCreditQty,
+                                "unitCostKes" to item.avgUnitCostKes,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer out to ${StockLocation.RETAIL_SHOP.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetEggItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.RETAIL_SHOP.wire,
+                                "quantityDelta" to inventoryCreditQty,
+                                "unitCostKes" to item.avgUnitCostKes,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer in from ${StockLocation.POULTRY.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                 }
 
                 tx.set(
@@ -225,7 +306,228 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         action = "EGG_PRODUCTION_LOGGED",
                         entityType = "Flock",
                         entityId = flockId,
-                        summary = "Logged $usableEggs usable / $eggsRejected rejected eggs for ${flock.name}",
+                        summary = "Logged $usableEggs usable / $eggsRejected rejected eggs for ${flock.name}" +
+                            if (didAutoTransfer) " (auto-transferred to Retail Shop)" else "",
+                        memberUids = memberUids
+                    )
+                )
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, flockRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordBirdHarvest(
+        farmId: String,
+        actor: FarmMember,
+        memberUids: List<String>,
+        flockId: String,
+        birdsHarvested: Long,
+        dressedWeightKg: Double,
+        targetMeatItemId: String?,
+        inventoryCreditQty: Double,
+        autoTransferToRetail: Boolean = false,
+        notes: String
+    ): Result<Unit> {
+        val farmRef = db.collection("farms").document(farmId)
+        val flockRef = farmRef.collection("flocks").document(flockId)
+        return try {
+            val uid = requireActorUid(actor)
+            check(RolePolicy.capabilitiesFor(actor.staffRole()).canManagePoultry) {
+                "Your role cannot record poultry bird harvests."
+            }
+            require(birdsHarvested > 0L) { "Harvested birds must be at least 1." }
+            require(dressedWeightKg >= 0.0) { "Dressed weight cannot be negative." }
+            if (targetMeatItemId != null) {
+                require(inventoryCreditQty > 0.0) { "Inventory credit quantity must be positive." }
+            }
+
+            db.runTransaction { tx ->
+                val flock = tx.get(flockRef).toObject(Flock::class.java)
+                    ?: throw IllegalStateException("Flock not found.")
+                require(flock.status == "active") { "Flock is already depleted." }
+                require(birdsHarvested <= flock.currentCount) {
+                    "Harvested birds ($birdsHarvested) exceed live flock count (${flock.currentCount})."
+                }
+                require(flock.totalBirdsHarvested + birdsHarvested + flock.totalMortality <= flock.initialCount) {
+                    "Harvest plus mortality exceeds initial flock count."
+                }
+                val itemSnap = targetMeatItemId?.let {
+                    tx.get(farmRef.collection("inventoryItems").document(it))
+                }
+                val didAutoTransfer = autoTransferToRetail && itemSnap != null && targetMeatItemId != null
+
+                val allocatedCostKes = BusinessCalculations.allocatedFlockHarvestCostKes(flock, birdsHarvested)
+                val newCurrent = flock.currentCount - birdsHarvested
+                val newStatus = if (newCurrent == 0L) "depleted" else flock.status
+
+                val flockUpdates = mutableMapOf<String, Any>(
+                    "currentCount" to newCurrent,
+                    "totalBirdsHarvested" to (flock.totalBirdsHarvested + birdsHarvested),
+                    "totalMeatYieldKg" to BusinessCalculations.roundCurrency(flock.totalMeatYieldKg + dressedWeightKg),
+                    "status" to newStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (flock.defaultProduceItemId.isNullOrBlank() && !targetMeatItemId.isNullOrBlank()) {
+                    flockUpdates["defaultProduceItemId"] = targetMeatItemId
+                }
+                tx.update(flockRef, flockUpdates)
+
+                val logRef = farmRef.collection("poultryLogs").document()
+                val logMap = mutableMapOf<String, Any>(
+                    "farmId" to farmId,
+                    "flockId" to flockId,
+                    "flockName" to flock.name,
+                    "logType" to "bird_harvest",
+                    "eggsCollected" to 0L,
+                    "eggsRejected" to 0L,
+                    "usableEggs" to 0L,
+                    "birdsHarvested" to birdsHarvested,
+                    "dressedWeightKg" to dressedWeightKg,
+                    "autoTransferredToRetail" to didAutoTransfer,
+                    "feedQty" to 0.0,
+                    "mortalityCount" to 0L,
+                    "costKes" to allocatedCostKes,
+                    "notes" to notes.trim().take(300),
+                    "memberUids" to memberUids,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (targetMeatItemId != null) {
+                    logMap["produceInventoryItemId"] = targetMeatItemId
+                    logMap["inventoryCreditQty"] = inventoryCreditQty
+                }
+                tx.set(logRef, logMap)
+
+                if (itemSnap != null && targetMeatItemId != null) {
+                    val item = itemSnap.toObject(InventoryItem::class.java)
+                        ?: throw IllegalStateException("Target poultry meat SKU not found.")
+                    val unitVal = if (allocatedCostKes > 0.0 && inventoryCreditQty > 0.0) {
+                        BusinessCalculations.roundCurrency(allocatedCostKes / inventoryCreditQty)
+                    } else {
+                        item.avgUnitCostKes
+                    }
+                    val newAvgCost = BusinessCalculations.calculateWeightedAverageUnitCost(
+                        existingQty = item.totalQty,
+                        existingAvgCostKes = item.avgUnitCostKes,
+                        addedQty = inventoryCreditQty,
+                        addedUnitCostKes = unitVal
+                    )
+                    val itemUpdates = mutableMapOf<String, Any>(
+                        "totalQty" to (item.totalQty + inventoryCreditQty),
+                        "avgUnitCostKes" to newAvgCost,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (didAutoTransfer) {
+                        itemUpdates["retailQty"] = item.retailQty + inventoryCreditQty
+                    } else {
+                        itemUpdates["poultryQty"] = item.poultryQty + inventoryCreditQty
+                    }
+                    if (item.sourceDepartment == Department.GENERAL_FARM.wire || item.sourceDepartment == Department.RETAIL_SHOP.wire) {
+                        itemUpdates["sourceDepartment"] = Department.POULTRY.wire
+                    }
+                    if (item.originBatchId.isNullOrBlank()) {
+                        itemUpdates["originBatchId"] = flock.id
+                        itemUpdates["originLabel"] = flock.name.take(80)
+                    }
+                    tx.update(itemSnap.reference, itemUpdates)
+
+                    tx.set(
+                        farmRef.collection("stockMovements").document(),
+                        mapOf(
+                            "farmId" to farmId,
+                            "itemId" to targetMeatItemId,
+                            "itemName" to item.name,
+                            "movementType" to "bird_harvest",
+                            "department" to StockLocation.POULTRY.wire,
+                            "quantityDelta" to inventoryCreditQty,
+                            "unitCostKes" to unitVal,
+                            "referenceId" to logRef.id,
+                            "notes" to "Harvested $birdsHarvested bird(s) (${dressedWeightKg} kg) from ${flock.name}".take(300),
+                            "memberUids" to memberUids,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+
+                    if (didAutoTransfer) {
+                        val transferRef = farmRef.collection("stockTransfers").document()
+                        tx.set(
+                            transferRef,
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetMeatItemId,
+                                "itemName" to item.name,
+                                "sourceDepartment" to StockLocation.POULTRY.wire,
+                                "destinationDepartment" to StockLocation.RETAIL_SHOP.wire,
+                                "transferReason" to TransferReason.AUTO_HARVEST_TO_RETAIL.wire,
+                                "referenceId" to logRef.id,
+                                "quantity" to inventoryCreditQty,
+                                "unitCostKes" to newAvgCost,
+                                "notes" to "Auto-transfer harvested meat from ${flock.name}".take(300),
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetMeatItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.POULTRY.wire,
+                                "quantityDelta" to -inventoryCreditQty,
+                                "unitCostKes" to newAvgCost,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer out to ${StockLocation.RETAIL_SHOP.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetMeatItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.RETAIL_SHOP.wire,
+                                "quantityDelta" to inventoryCreditQty,
+                                "unitCostKes" to newAvgCost,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer in from ${StockLocation.POULTRY.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+
+                tx.set(
+                    farmRef.collection("auditLogs").document(),
+                    buildAuditLogMap(
+                        farmId = farmId,
+                        actor = actor,
+                        department = Department.POULTRY.wire,
+                        action = "BIRD_HARVEST_LOGGED",
+                        entityType = "Flock",
+                        entityId = flockId,
+                        summary = "Harvested $birdsHarvested bird(s) (${dressedWeightKg} kg, alloc KES $allocatedCostKes) from ${flock.name}" +
+                            if (didAutoTransfer) " -> Retail Shop" else "",
                         memberUids = memberUids
                     )
                 )
@@ -259,8 +561,12 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                 "Your role cannot issue poultry feed."
             }
             require(feedQty > 0.0) { "Feed quantity must be greater than zero." }
-            require(sourceLocation == StockLocation.POULTRY || sourceLocation == StockLocation.CENTRAL_STORE) {
-                "Issue feed from Poultry Unit or Central Store."
+            require(
+                sourceLocation == StockLocation.POULTRY ||
+                    sourceLocation == StockLocation.CENTRAL_STORE ||
+                    sourceLocation == StockLocation.CROPS
+            ) {
+                "Issue feed from Poultry Unit, Central Store, or Crop Store."
             }
 
             db.runTransaction { tx ->
@@ -277,6 +583,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                 val feedCost = BusinessCalculations.roundCurrency(feedQty * item.avgUnitCostKes)
                 val newCentral = if (sourceLocation == StockLocation.CENTRAL_STORE) item.centralStoreQty - feedQty else item.centralStoreQty
                 val newPoultry = if (sourceLocation == StockLocation.POULTRY) item.poultryQty - feedQty else item.poultryQty
+                val newCrop = if (sourceLocation == StockLocation.CROPS) item.cropQty - feedQty else item.cropQty
                 val newTotal = (item.totalQty - feedQty).coerceAtLeast(0.0)
 
                 val logRef = farmRef.collection("poultryLogs").document()
@@ -285,6 +592,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     mapOf(
                         "centralStoreQty" to newCentral,
                         "poultryQty" to newPoultry,
+                        "cropQty" to newCrop,
                         "totalQty" to newTotal,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -307,6 +615,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         "eggsRejected" to 0L,
                         "usableEggs" to 0L,
                         "feedItemId" to feedItemId,
+                        "feedSourceLocation" to sourceLocation.wire,
                         "feedQty" to feedQty,
                         "mortalityCount" to 0L,
                         "costKes" to feedCost,
@@ -317,42 +626,119 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                tx.set(
-                    farmRef.collection("stockMovements").document(),
-                    mapOf(
-                        "farmId" to farmId,
-                        "itemId" to feedItemId,
-                        "itemName" to item.name,
-                        "movementType" to "feed_issue",
-                        "department" to sourceLocation.wire,
-                        "quantityDelta" to -feedQty,
-                        "unitCostKes" to item.avgUnitCostKes,
-                        "referenceId" to logRef.id,
-                        "notes" to "Issued $feedQty ${item.unit} to ${flock.name}",
-                        "memberUids" to memberUids,
-                        "createdByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                if (feedCost > 0.0) {
+                if (sourceLocation == StockLocation.CROPS) {
+                    val transferRef = farmRef.collection("stockTransfers").document()
                     tx.set(
-                        farmRef.collection("ledgerEntries").document(),
+                        transferRef,
                         mapOf(
                             "farmId" to farmId,
-                            "entryType" to "expense",
-                            "department" to Department.POULTRY.wire,
-                            "category" to "Poultry Feed Usage",
-                            "amountKes" to feedCost,
-                            "channel" to "inventory_cost",
-                            "description" to "Feed consumed: $feedQty ${item.unit} ${item.name} (${flock.name})",
+                            "itemId" to feedItemId,
+                            "itemName" to item.name,
+                            "sourceDepartment" to StockLocation.CROPS.wire,
+                            "destinationDepartment" to StockLocation.POULTRY.wire,
+                            "transferReason" to TransferReason.CROP_TO_POULTRY_FEED.wire,
                             "referenceId" to logRef.id,
+                            "quantity" to feedQty,
+                            "unitCostKes" to item.avgUnitCostKes,
+                            "notes" to "Internal crop feed issued to ${flock.name}".take(300),
                             "memberUids" to memberUids,
                             "createdByUid" to uid,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
+                    tx.set(
+                        farmRef.collection("stockMovements").document(),
+                        mapOf(
+                            "farmId" to farmId,
+                            "itemId" to feedItemId,
+                            "itemName" to item.name,
+                            "movementType" to "transfer",
+                            "department" to StockLocation.CROPS.wire,
+                            "quantityDelta" to -feedQty,
+                            "unitCostKes" to item.avgUnitCostKes,
+                            "referenceId" to transferRef.id,
+                            "notes" to "Internal feed transfer to Poultry (${flock.name})".take(300),
+                            "memberUids" to memberUids,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        farmRef.collection("stockMovements").document(),
+                        mapOf(
+                            "farmId" to farmId,
+                            "itemId" to feedItemId,
+                            "itemName" to item.name,
+                            "movementType" to "transfer",
+                            "department" to StockLocation.POULTRY.wire,
+                            "quantityDelta" to feedQty,
+                            "unitCostKes" to item.avgUnitCostKes,
+                            "referenceId" to transferRef.id,
+                            "notes" to "Received internal feed from Crop Store".take(300),
+                            "memberUids" to memberUids,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    tx.set(
+                        farmRef.collection("stockMovements").document(),
+                        mapOf(
+                            "farmId" to farmId,
+                            "itemId" to feedItemId,
+                            "itemName" to item.name,
+                            "movementType" to "internal_consumption",
+                            "department" to StockLocation.POULTRY.wire,
+                            "quantityDelta" to -feedQty,
+                            "unitCostKes" to item.avgUnitCostKes,
+                            "referenceId" to logRef.id,
+                            "notes" to "Consumed homegrown ${item.name} by ${flock.name}".take(300),
+                            "memberUids" to memberUids,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        farmRef.collection("stockMovements").document(),
+                        mapOf(
+                            "farmId" to farmId,
+                            "itemId" to feedItemId,
+                            "itemName" to item.name,
+                            "movementType" to "feed_issue",
+                            "department" to sourceLocation.wire,
+                            "quantityDelta" to -feedQty,
+                            "unitCostKes" to item.avgUnitCostKes,
+                            "referenceId" to logRef.id,
+                            "notes" to "Issued $feedQty ${item.unit} to ${flock.name}",
+                            "memberUids" to memberUids,
+                            "createdByUid" to uid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    if (feedCost > 0.0) {
+                        tx.set(
+                            farmRef.collection("ledgerEntries").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "entryType" to "expense",
+                                "department" to Department.POULTRY.wire,
+                                "category" to "Poultry Feed Usage",
+                                "amountKes" to feedCost,
+                                "channel" to "inventory_cost",
+                                "description" to "Feed consumed: $feedQty ${item.unit} ${item.name} (${flock.name})",
+                                "referenceId" to logRef.id,
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                 }
                 tx.set(
                     farmRef.collection("auditLogs").document(),
@@ -363,7 +749,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         action = "FEED_ISSUED",
                         entityType = "Flock",
                         entityId = flockId,
-                        summary = "Issued $feedQty ${item.unit} of ${item.name} to ${flock.name} (KES $feedCost)",
+                        summary = "Issued $feedQty ${item.unit} of ${item.name} from ${sourceLocation.label} to ${flock.name} (KES $feedCost)",
                         memberUids = memberUids
                     )
                 )
@@ -616,7 +1002,8 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         seasonId: String,
         seasonName: String,
         plantedDateLabel: String,
-        expectedHarvestLabel: String
+        expectedHarvestLabel: String,
+        produceInventoryItemId: String? = null
     ): Result<String> {
         val farmRef = db.collection("farms").document(farmId)
         val cropRef = farmRef.collection("crops").document()
@@ -629,30 +1016,32 @@ class ProductionRepository(private val db: FirebaseFirestore) {
             val cleanCrop = cropName.trim()
             require(cleanCrop.length in 1..80) { "Crop name is required." }
 
-            val batch = db.batch()
-            batch.set(
-                cropRef,
-                mapOf(
-                    "farmId" to farmId,
-                    "cropName" to cleanCrop,
-                    "variety" to variety.trim().take(60),
-                    "plotId" to plotId,
-                    "plotName" to plotName,
-                    "seasonId" to seasonId,
-                    "seasonName" to seasonName,
-                    "plantedDateLabel" to plantedDateLabel.trim().ifBlank { "Today" }.take(40),
-                    "expectedHarvestLabel" to expectedHarvestLabel.trim().ifBlank { "TBD" }.take(40),
-                    "accumulatedCostKes" to 0.0,
-                    "harvestedGrossQty" to 0.0,
-                    "harvestedLossQty" to 0.0,
-                    "usableYieldQty" to 0.0,
-                    "status" to "planted",
-                    "memberUids" to memberUids,
-                    "createdByUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val cropMap = mutableMapOf<String, Any>(
+                "farmId" to farmId,
+                "cropName" to cleanCrop,
+                "variety" to variety.trim().take(60),
+                "plotId" to plotId,
+                "plotName" to plotName,
+                "seasonId" to seasonId,
+                "seasonName" to seasonName,
+                "plantedDateLabel" to plantedDateLabel.trim().ifBlank { "Today" }.take(40),
+                "expectedHarvestLabel" to expectedHarvestLabel.trim().ifBlank { "TBD" }.take(40),
+                "accumulatedCostKes" to 0.0,
+                "harvestedGrossQty" to 0.0,
+                "harvestedLossQty" to 0.0,
+                "usableYieldQty" to 0.0,
+                "status" to "planted",
+                "memberUids" to memberUids,
+                "createdByUid" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            produceInventoryItemId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                cropMap["produceInventoryItemId"] = it
+            }
+
+            val batch = db.batch()
+            batch.set(cropRef, cropMap)
             batch.update(
                 plotRef,
                 mapOf(
@@ -797,6 +1186,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     }
                     activityMap["activityType"] = "input_usage"
                     activityMap["inventoryItemId"] = inventoryItemId
+                    activityMap["sourceLocation"] = sourceLocation.wire
                     activityMap["quantityUsed"] = quantityUsed
                     activityMap["costKes"] = costKes
                 } else {
@@ -865,6 +1255,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         harvestLossQty: Double,
         qualityGrade: String,
         releasePlot: Boolean,
+        autoTransferToRetail: Boolean = false,
         notes: String
     ): Result<Unit> {
         val farmRef = db.collection("farms").document(farmId)
@@ -886,6 +1277,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     ?: throw IllegalStateException("Produce inventory item not found.")
                 val plotRef = farmRef.collection("plots").document(crop.plotId)
                 val plotSnap = tx.get(plotRef)
+                val didAutoTransfer = autoTransferToRetail && usableYield > 0.0
 
                 val unitVal = if (usableYield > 0.0 && crop.accumulatedCostKes > 0.0) {
                     BusinessCalculations.roundCurrency(crop.accumulatedCostKes / usableYield)
@@ -925,15 +1317,25 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     )
                 }
                 if (usableYield > 0.0) {
-                    tx.update(
-                        itemRef,
-                        mapOf(
-                            "cropQty" to (item.cropQty + usableYield),
-                            "totalQty" to (item.totalQty + usableYield),
-                            "avgUnitCostKes" to newAvgCost,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val itemUpdates = mutableMapOf<String, Any>(
+                        "totalQty" to (item.totalQty + usableYield),
+                        "avgUnitCostKes" to newAvgCost,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (didAutoTransfer) {
+                        itemUpdates["retailQty"] = item.retailQty + usableYield
+                    } else {
+                        itemUpdates["cropQty"] = item.cropQty + usableYield
+                    }
+                    if (item.sourceDepartment == Department.GENERAL_FARM.wire || item.sourceDepartment == Department.RETAIL_SHOP.wire) {
+                        itemUpdates["sourceDepartment"] = Department.CROPS.wire
+                    }
+                    if (item.originBatchId.isNullOrBlank()) {
+                        itemUpdates["originBatchId"] = crop.id
+                        itemUpdates["originLabel"] = "${crop.cropName} (${crop.plotName})".take(80)
+                    }
+                    tx.update(itemRef, itemUpdates)
+
                     tx.set(
                         farmRef.collection("stockMovements").document(),
                         mapOf(
@@ -945,13 +1347,71 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                             "quantityDelta" to usableYield,
                             "unitCostKes" to unitVal,
                             "referenceId" to activityRef.id,
-                            "notes" to "Harvested from ${crop.cropName} (${crop.plotName}), Grade: ${qualityGrade.ifBlank { "A" }}",
+                            "notes" to "Harvested from ${crop.cropName} (${crop.plotName}), Grade: ${qualityGrade.ifBlank { "A" }}".take(300),
                             "memberUids" to memberUids,
                             "createdByUid" to uid,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
+                    if (didAutoTransfer) {
+                        val transferRef = farmRef.collection("stockTransfers").document()
+                        tx.set(
+                            transferRef,
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetProduceItemId,
+                                "itemName" to item.name,
+                                "sourceDepartment" to StockLocation.CROPS.wire,
+                                "destinationDepartment" to StockLocation.RETAIL_SHOP.wire,
+                                "transferReason" to TransferReason.AUTO_HARVEST_TO_RETAIL.wire,
+                                "referenceId" to activityRef.id,
+                                "quantity" to usableYield,
+                                "unitCostKes" to newAvgCost,
+                                "notes" to "Auto-transfer harvest from ${crop.cropName} (${crop.plotName})".take(300),
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetProduceItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.CROPS.wire,
+                                "quantityDelta" to -usableYield,
+                                "unitCostKes" to newAvgCost,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer out to ${StockLocation.RETAIL_SHOP.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            farmRef.collection("stockMovements").document(),
+                            mapOf(
+                                "farmId" to farmId,
+                                "itemId" to targetProduceItemId,
+                                "itemName" to item.name,
+                                "movementType" to "transfer",
+                                "department" to StockLocation.RETAIL_SHOP.wire,
+                                "quantityDelta" to usableYield,
+                                "unitCostKes" to newAvgCost,
+                                "referenceId" to transferRef.id,
+                                "notes" to "Auto-transfer in from ${StockLocation.CROPS.label}",
+                                "memberUids" to memberUids,
+                                "createdByUid" to uid,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
                 }
                 tx.set(
                     activityRef,
@@ -967,6 +1427,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         "harvestLossQty" to harvestLossQty,
                         "usableYieldQty" to usableYield,
                         "qualityGrade" to qualityGrade.trim().take(40),
+                        "autoTransferredToRetail" to didAutoTransfer,
                         "notes" to notes.trim().take(300),
                         "memberUids" to memberUids,
                         "createdByUid" to uid,
@@ -983,7 +1444,8 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         action = "CROP_HARVESTED",
                         entityType = "CropCycle",
                         entityId = cropId,
-                        summary = "Harvested $usableYield ${item.unit} usable (${harvestLossQty} loss) from ${crop.cropName}",
+                        summary = "Harvested $usableYield ${item.unit} usable (${harvestLossQty} loss) from ${crop.cropName}" +
+                            if (didAutoTransfer) " -> Retail Shop" else "",
                         memberUids = memberUids
                     )
                 )
@@ -1010,7 +1472,10 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         initialQty: Double,
         unitCostKes: Double,
         retailPriceKes: Double,
-        reorderThreshold: Double
+        reorderThreshold: Double,
+        sourceDepartment: Department = category.defaultSourceDepartment(),
+        originBatchId: String? = null,
+        originLabel: String? = null
     ): Result<String> {
         val farmRef = db.collection("farms").document(farmId)
         val itemRef = farmRef.collection("inventoryItems").document()
@@ -1034,29 +1499,31 @@ class ProductionRepository(private val db: FirebaseFirestore) {
             val crop = if (initialLocation == StockLocation.CROPS) initialQty else 0.0
             val retail = if (initialLocation == StockLocation.RETAIL_SHOP) initialQty else 0.0
 
-            val batch = db.batch()
-            batch.set(
-                itemRef,
-                mapOf(
-                    "farmId" to farmId,
-                    "sku" to cleanSku,
-                    "name" to cleanName,
-                    "category" to category.wire,
-                    "unit" to cleanUnit,
-                    "centralStoreQty" to central,
-                    "poultryQty" to poultry,
-                    "cropQty" to crop,
-                    "retailQty" to retail,
-                    "totalQty" to initialQty,
-                    "avgUnitCostKes" to BusinessCalculations.roundCurrency(unitCostKes),
-                    "retailPriceKes" to BusinessCalculations.roundCurrency(retailPriceKes),
-                    "reorderThreshold" to reorderThreshold,
-                    "memberUids" to memberUids,
-                    "createdByUid" to uid,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val itemMap = mutableMapOf<String, Any>(
+                "farmId" to farmId,
+                "sku" to cleanSku,
+                "name" to cleanName,
+                "category" to category.wire,
+                "unit" to cleanUnit,
+                "sourceDepartment" to sourceDepartment.wire,
+                "centralStoreQty" to central,
+                "poultryQty" to poultry,
+                "cropQty" to crop,
+                "retailQty" to retail,
+                "totalQty" to initialQty,
+                "avgUnitCostKes" to BusinessCalculations.roundCurrency(unitCostKes),
+                "retailPriceKes" to BusinessCalculations.roundCurrency(retailPriceKes),
+                "reorderThreshold" to reorderThreshold,
+                "memberUids" to memberUids,
+                "createdByUid" to uid,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            originBatchId?.trim()?.takeIf { it.isNotEmpty() }?.let { itemMap["originBatchId"] = it }
+            originLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { itemMap["originLabel"] = it.take(80) }
+
+            val batch = db.batch()
+            batch.set(itemRef, itemMap)
             if (initialQty > 0.0) {
                 batch.set(
                     farmRef.collection("stockMovements").document(),
@@ -1086,7 +1553,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                     action = "INVENTORY_ITEM_CREATED",
                     entityType = "InventoryItem",
                     entityId = itemRef.id,
-                    summary = "Created inventory SKU $cleanSku '$cleanName' ($initialQty $cleanUnit)",
+                    summary = "Created inventory SKU $cleanSku '$cleanName' ($initialQty $cleanUnit, origin: ${sourceDepartment.label})",
                     memberUids = memberUids
                 )
             )
@@ -1108,7 +1575,9 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         sourceDepartment: StockLocation,
         destinationDepartment: StockLocation,
         quantity: Double,
-        notes: String
+        notes: String,
+        transferReason: TransferReason = TransferReason.RESTOCK,
+        referenceId: String? = null
     ): Result<Unit> {
         val farmRef = db.collection("farms").document(farmId)
         val itemRef = farmRef.collection("inventoryItems").document(itemId)
@@ -1149,6 +1618,23 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                 }
 
                 val transferRef = farmRef.collection("stockTransfers").document()
+                val transferMap = mutableMapOf<String, Any>(
+                    "farmId" to farmId,
+                    "itemId" to itemId,
+                    "itemName" to item.name,
+                    "sourceDepartment" to sourceDepartment.wire,
+                    "destinationDepartment" to destinationDepartment.wire,
+                    "transferReason" to transferReason.wire,
+                    "quantity" to quantity,
+                    "unitCostKes" to item.avgUnitCostKes,
+                    "notes" to notes.trim().take(300),
+                    "memberUids" to memberUids,
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                referenceId?.trim()?.takeIf { it.isNotEmpty() }?.let { transferMap["referenceId"] = it.take(128) }
+
                 tx.update(
                     itemRef,
                     mapOf(
@@ -1160,23 +1646,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                tx.set(
-                    transferRef,
-                    mapOf(
-                        "farmId" to farmId,
-                        "itemId" to itemId,
-                        "itemName" to item.name,
-                        "sourceDepartment" to sourceDepartment.wire,
-                        "destinationDepartment" to destinationDepartment.wire,
-                        "quantity" to quantity,
-                        "unitCostKes" to item.avgUnitCostKes,
-                        "notes" to notes.trim().take(300),
-                        "memberUids" to memberUids,
-                        "createdByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                tx.set(transferRef, transferMap)
                 tx.set(
                     farmRef.collection("stockMovements").document(),
                     mapOf(

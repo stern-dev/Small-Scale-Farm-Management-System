@@ -486,6 +486,11 @@ private fun PosCatalogSection(
                                     StatusPill(item.sku, CobaltAccent)
                                 }
                                 Text(
+                                    "Origin: ${item.originDepartment().label}${item.originLabel?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CobaltAccent
+                                )
+                                Text(
                                     "Retail: ${FormatUtils.formatQty(item.retailQty, item.unit)} • Store: ${item.centralStoreQty}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (item.retailQty > 0) MaterialTheme.colorScheme.onSurfaceVariant else CrimsonError

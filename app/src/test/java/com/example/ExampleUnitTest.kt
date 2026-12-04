@@ -19,6 +19,7 @@ import com.example.domain.model.Sale
 import com.example.domain.model.SaleLineItem
 import com.example.domain.model.StaffRole
 import com.example.domain.model.Supplier
+import com.example.domain.model.TransferReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -250,5 +251,86 @@ class ExampleUnitTest {
         assertTrue(receipt.contains("MF-AB1234"))
         assertTrue(receipt.contains("SGH8812KL"))
         assertTrue(receipt.contains(FormatUtils.formatKes(850.0)))
+    }
+
+    @Test
+    fun `cross-department origin mapping bird harvest cost allocation and origin valuation reconcile accurately`() {
+        assertEquals(Department.POULTRY, InventoryCategory.EGGS.defaultSourceDepartment())
+        assertEquals(Department.POULTRY, InventoryCategory.MEAT.defaultSourceDepartment())
+        assertEquals(Department.CROPS, InventoryCategory.CROP_PRODUCE.defaultSourceDepartment())
+        assertEquals(Department.RETAIL_SHOP, InventoryCategory.RETAIL_GOODS.defaultSourceDepartment())
+        assertEquals(Department.GENERAL_FARM, InventoryCategory.FEED.defaultSourceDepartment())
+        assertEquals(TransferReason.CROP_TO_POULTRY_FEED, TransferReason.fromWire("crop_to_poultry_feed"))
+        assertEquals(TransferReason.AUTO_HARVEST_TO_RETAIL, TransferReason.fromWire("auto_harvest_to_retail"))
+
+        val broilerFlock = Flock(
+            id = "b1",
+            name = "Broilers Batch 1",
+            initialCount = 200L,
+            currentCount = 180L,
+            totalMortality = 20L,
+            totalBirdsHarvested = 60L,
+            totalMeatYieldKg = 108.0,
+            acquisitionCostKes = 18_000.0,
+            totalFeedCostKes = 36_000.0
+        )
+        // Effective birds = 200 - 20 = 180; Total cost = 54,000 -> KES 300/bird -> 60 birds = 18,000
+        assertEquals(18_000.0, BusinessCalculations.allocatedFlockHarvestCostKes(broilerFlock, 60L), 0.01)
+        assertEquals(1.8, BusinessCalculations.flockMeatYieldPerBirdKg(broilerFlock), 0.01)
+
+        val inv = listOf(
+            InventoryItem(
+                sku = "MEAT-01",
+                name = "Dressed Broiler",
+                category = InventoryCategory.MEAT.wire,
+                sourceDepartment = Department.POULTRY.wire,
+                originLabel = "Broilers Batch 1",
+                unit = "kg",
+                poultryQty = 20.0,
+                retailQty = 30.0,
+                totalQty = 50.0,
+                avgUnitCostKes = 250.0
+            ),
+            InventoryItem(
+                sku = "CRP-02",
+                name = "Dry Maize",
+                category = InventoryCategory.CROP_PRODUCE.wire,
+                sourceDepartment = Department.CROPS.wire,
+                originLabel = "Plot North",
+                unit = "kg",
+                cropQty = 100.0,
+                totalQty = 100.0,
+                avgUnitCostKes = 45.0
+            ),
+            InventoryItem(
+                sku = "RET-01",
+                name = "Cooking Oil",
+                category = InventoryCategory.RETAIL_GOODS.wire,
+                sourceDepartment = Department.RETAIL_SHOP.wire,
+                unit = "L",
+                retailQty = 10.0,
+                totalQty = 10.0,
+                avgUnitCostKes = 220.0
+            )
+        )
+        val byOrigin = BusinessCalculations.calculateInventoryValuationByOrigin(inv)
+        assertEquals(12_500.0, byOrigin[Department.POULTRY] ?: 0.0, 0.01)
+        assertEquals(4_500.0, byOrigin[Department.CROPS] ?: 0.0, 0.01)
+        assertEquals(2_200.0, byOrigin[Department.RETAIL_SHOP] ?: 0.0, 0.01)
+        assertEquals(0.0, byOrigin[Department.GENERAL_FARM] ?: 0.0, 0.01)
+
+        val prodCsv = ReportExportService.generateCsv(
+            kind = ReportKind.PRODUCTION_REPORT,
+            farmName = "MamaFarm Nakuru",
+            pnl = BusinessCalculations.calculateConsolidatedPnl(emptyList()),
+            wallets = BusinessCalculations.calculateWalletBalances(emptyList(), emptyList(), emptyList(), inv),
+            inventory = inv,
+            sales = emptyList(),
+            flocks = listOf(broilerFlock),
+            crops = emptyList(),
+            customers = emptyList(),
+            suppliers = emptyList()
+        )
+        assertTrue(prodCsv.contains("Harvested: 60 (108.0 kg)"))
     }
 }

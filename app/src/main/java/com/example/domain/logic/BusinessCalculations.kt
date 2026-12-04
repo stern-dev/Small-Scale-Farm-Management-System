@@ -118,8 +118,29 @@ object BusinessCalculations {
         return roundCurrency(crop.accumulatedCostKes / crop.usableYieldQty)
     }
 
+    fun allocatedFlockHarvestCostKes(flock: Flock, birdsHarvested: Long): Double {
+        if (birdsHarvested <= 0L) return 0.0
+        val effectiveBatchBirds = max(1L, flock.initialCount - flock.totalMortality)
+        val totalFlockCost = (flock.acquisitionCostKes + flock.totalFeedCostKes).coerceAtLeast(0.0)
+        if (totalFlockCost <= 0.0) return 0.0
+        return roundCurrency(totalFlockCost * (birdsHarvested.toDouble() / effectiveBatchBirds.toDouble()))
+    }
+
+    fun flockMeatYieldPerBirdKg(flock: Flock): Double {
+        if (flock.totalBirdsHarvested <= 0L) return 0.0
+        return flock.totalMeatYieldKg / flock.totalBirdsHarvested.toDouble()
+    }
+
     fun calculateInventoryValuation(items: List<InventoryItem>): Double =
         roundCurrency(items.sumOf { it.totalQty * it.avgUnitCostKes })
+
+    fun calculateInventoryValuationByOrigin(items: List<InventoryItem>): Map<Department, Double> =
+        Department.entries.associateWith { dept ->
+            roundCurrency(
+                items.filter { it.originDepartment() == dept }
+                    .sumOf { it.totalQty * it.avgUnitCostKes }
+            )
+        }
 
     fun calculateWalletBalances(
         ledgerEntries: List<LedgerEntry>,

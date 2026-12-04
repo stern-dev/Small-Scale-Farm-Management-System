@@ -40,6 +40,7 @@ import com.example.domain.model.StockTransfer
 import com.example.domain.model.Supplier
 import com.example.domain.model.TaskPriority
 import com.example.domain.model.TaskStatus
+import com.example.domain.model.TransferReason
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -302,22 +303,41 @@ class FarmDataViewModel(
     fun createFlock(
         farm: Farm, actor: FarmMember, name: String, birdType: BirdType, houseName: String,
         initialCount: Long, acquisitionCostKes: Double, recordExpense: Boolean,
-        paymentMethod: PaymentMethod, mpesaCode: String?
+        paymentMethod: PaymentMethod, mpesaCode: String?,
+        defaultProduceItemId: String? = null
     ) = runMutation("Flock '$name' added.") {
-        productionRepo.createFlock(farm.id, actor, farm.memberUids, name, birdType, houseName, initialCount, acquisitionCostKes, recordExpense, paymentMethod, mpesaCode)
+        productionRepo.createFlock(farm.id, actor, farm.memberUids, name, birdType, houseName, initialCount, acquisitionCostKes, recordExpense, paymentMethod, mpesaCode, defaultProduceItemId)
     }
 
     fun recordEggProduction(
         farm: Farm, actor: FarmMember, flockId: String, eggsCollected: Long,
-        eggsRejected: Long, targetEggItemId: String?, creditQty: Double, notes: String
-    ) = runMutation("Egg production logged & added to inventory.") {
-        productionRepo.recordEggProduction(farm.id, actor, farm.memberUids, flockId, eggsCollected, eggsRejected, targetEggItemId, creditQty, notes)
+        eggsRejected: Long, targetEggItemId: String?, creditQty: Double,
+        autoTransferToRetail: Boolean = false, notes: String
+    ) = runMutation(
+        if (autoTransferToRetail && targetEggItemId != null) "Egg production logged & transferred to Retail."
+        else "Egg production logged & added to inventory."
+    ) {
+        productionRepo.recordEggProduction(farm.id, actor, farm.memberUids, flockId, eggsCollected, eggsRejected, targetEggItemId, creditQty, autoTransferToRetail, notes)
+    }
+
+    fun recordBirdHarvest(
+        farm: Farm, actor: FarmMember, flockId: String, birdsHarvested: Long,
+        dressedWeightKg: Double, targetMeatItemId: String?, creditQty: Double,
+        autoTransferToRetail: Boolean = false, notes: String
+    ) = runMutation(
+        if (autoTransferToRetail && targetMeatItemId != null) "Bird harvest stocked & auto-transferred to Retail."
+        else "Bird harvest recorded & flock updated."
+    ) {
+        productionRepo.recordBirdHarvest(farm.id, actor, farm.memberUids, flockId, birdsHarvested, dressedWeightKg, targetMeatItemId, creditQty, autoTransferToRetail, notes)
     }
 
     fun recordFeedIssue(
         farm: Farm, actor: FarmMember, flockId: String, feedItemId: String,
         sourceLocation: StockLocation, feedQty: Double, notes: String
-    ) = runMutation("Feed issued & flock cost updated.") {
+    ) = runMutation(
+        if (sourceLocation == StockLocation.CROPS) "Crop produce transferred internally & issued as feed."
+        else "Feed issued & flock cost updated."
+    ) {
         productionRepo.recordFeedIssue(farm.id, actor, farm.memberUids, flockId, feedItemId, sourceLocation, feedQty, notes)
     }
 
@@ -341,9 +361,10 @@ class FarmDataViewModel(
 
     fun plantCrop(
         farm: Farm, actor: FarmMember, cropName: String, variety: String,
-        plot: Plot, season: FarmingSeason, plantedLabel: String, expectedHarvestLabel: String
+        plot: Plot, season: FarmingSeason, plantedLabel: String, expectedHarvestLabel: String,
+        produceInventoryItemId: String? = null
     ) = runMutation("Planted $cropName on ${plot.name}.") {
-        productionRepo.plantCrop(farm.id, actor, farm.memberUids, cropName, variety, plot.id, plot.name, season.id, season.name, plantedLabel, expectedHarvestLabel)
+        productionRepo.plantCrop(farm.id, actor, farm.memberUids, cropName, variety, plot.id, plot.name, season.id, season.name, plantedLabel, expectedHarvestLabel, produceInventoryItemId)
     }
 
     fun recordCropInputOrLabor(
@@ -356,24 +377,36 @@ class FarmDataViewModel(
 
     fun recordCropHarvest(
         farm: Farm, actor: FarmMember, cropId: String, targetProduceItemId: String,
-        grossQty: Double, lossQty: Double, grade: String, releasePlot: Boolean, notes: String
-    ) = runMutation("Harvest recorded & added to inventory.") {
-        productionRepo.recordCropHarvest(farm.id, actor, farm.memberUids, cropId, targetProduceItemId, grossQty, lossQty, grade, releasePlot, notes)
+        grossQty: Double, lossQty: Double, grade: String, releasePlot: Boolean,
+        autoTransferToRetail: Boolean = false, notes: String
+    ) = runMutation(
+        if (autoTransferToRetail) "Harvest stocked & auto-transferred to Retail."
+        else "Harvest recorded & added to inventory."
+    ) {
+        productionRepo.recordCropHarvest(farm.id, actor, farm.memberUids, cropId, targetProduceItemId, grossQty, lossQty, grade, releasePlot, autoTransferToRetail, notes)
     }
 
     fun createInventoryItem(
         farm: Farm, actor: FarmMember, sku: String, name: String, category: InventoryCategory,
         unit: String, initialLocation: StockLocation, initialQty: Double,
-        unitCostKes: Double, retailPriceKes: Double, reorderThreshold: Double
+        unitCostKes: Double, retailPriceKes: Double, reorderThreshold: Double,
+        sourceDepartment: Department = category.defaultSourceDepartment(),
+        originBatchId: String? = null,
+        originLabel: String? = null
     ) = runMutation("Inventory item '$name' added.") {
-        productionRepo.createInventoryItem(farm.id, actor, farm.memberUids, sku, name, category, unit, initialLocation, initialQty, unitCostKes, retailPriceKes, reorderThreshold)
+        productionRepo.createInventoryItem(
+            farm.id, actor, farm.memberUids, sku, name, category, unit, initialLocation,
+            initialQty, unitCostKes, retailPriceKes, reorderThreshold,
+            sourceDepartment, originBatchId, originLabel
+        )
     }
 
     fun transferStock(
         farm: Farm, actor: FarmMember, itemId: String, source: StockLocation,
-        dest: StockLocation, quantity: Double, notes: String
+        dest: StockLocation, quantity: Double, notes: String,
+        transferReason: TransferReason = TransferReason.RESTOCK
     ) = runMutation("Stock transferred cleanly.") {
-        productionRepo.transferStock(farm.id, actor, farm.memberUids, itemId, source, dest, quantity, notes)
+        productionRepo.transferStock(farm.id, actor, farm.memberUids, itemId, source, dest, quantity, notes, transferReason)
     }
 
     fun createCustomer(farm: Farm, actor: FarmMember, name: String, phone: String, type: String, creditLimitKes: Double) =

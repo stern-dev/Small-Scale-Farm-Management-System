@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.export.ReportExportService
 import com.example.domain.export.ReportKind
+import com.example.domain.logic.BusinessCalculations
 import com.example.domain.logic.FormatUtils
 import com.example.domain.logic.RoleCapabilities
 import com.example.domain.model.Department
@@ -286,9 +287,18 @@ private fun ReportsExportTab(
                         }
                         ReportKind.INVENTORY_VALUATION -> {
                             Text("SKUs Tracked: ${snapshot.inventory.size} • Valuation: ${FormatUtils.formatKes(snapshot.wallets.inventoryValuationKes)}", style = MonoTextStyle)
+                            val byOrigin = BusinessCalculations.calculateInventoryValuationByOrigin(snapshot.inventory)
+                            byOrigin.forEach { (dept, valKes) ->
+                                if (valKes > 0.0) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${dept.label} Origin", style = MaterialTheme.typography.labelMedium, color = CobaltAccent)
+                                        Text(FormatUtils.formatKes(valKes), style = MonoTextStyle, color = CobaltAccent)
+                                    }
+                                }
+                            }
                             snapshot.inventory.take(12).forEach { i ->
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${i.name} (${i.totalQty} ${i.unit})", style = MaterialTheme.typography.bodySmall)
+                                    Text("${i.name} (${i.totalQty} ${i.unit} • ${i.originDepartment().label})", style = MaterialTheme.typography.bodySmall)
                                     Text(FormatUtils.formatKes(i.totalQty * i.avgUnitCostKes), style = MonoTextStyle)
                                 }
                             }
@@ -306,7 +316,8 @@ private fun ReportsExportTab(
                         ReportKind.PRODUCTION_REPORT -> {
                             Text("Flocks: ${snapshot.flocks.size} • Crop Cycles: ${snapshot.crops.size}", style = MaterialTheme.typography.bodyMedium)
                             snapshot.flocks.forEach { f ->
-                                Text("Flock ${f.name}: ${f.currentCount} birds • ${f.totalEggsUsable} usable eggs", style = MaterialTheme.typography.bodySmall)
+                                val harvestPart = if (f.totalBirdsHarvested > 0L) " • ${f.totalBirdsHarvested} harvested (${f.totalMeatYieldKg} kg)" else ""
+                                Text("Flock ${f.name}: ${f.currentCount} birds • ${f.totalEggsUsable} usable eggs$harvestPart", style = MaterialTheme.typography.bodySmall)
                             }
                             snapshot.crops.forEach { c ->
                                 Text("Crop ${c.cropName} (${c.plotName}): ${c.usableYieldQty} usable • Cost ${FormatUtils.formatKes(c.accumulatedCostKes)}", style = MaterialTheme.typography.bodySmall)

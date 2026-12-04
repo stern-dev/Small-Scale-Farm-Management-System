@@ -123,9 +123,12 @@ service cloud.firestore {
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.birdType in ['layers', 'broilers', 'kienyeji'] &&
              data.houseName is string && data.houseName.size() >= 1 && data.houseName.size() <= 60 &&
+             (!('defaultProduceItemId' in data) || (data.defaultProduceItemId is string && isValidId(data.defaultProduceItemId))) &&
              data.initialCount is int && data.initialCount >= 1 && data.initialCount <= 1000000 &&
              data.currentCount is int && data.currentCount >= 0 && data.currentCount <= data.initialCount &&
              data.totalMortality is int && data.totalMortality >= 0 && data.totalMortality <= data.initialCount &&
+             (!('totalBirdsHarvested' in data) || (data.totalBirdsHarvested is int && data.totalBirdsHarvested >= 0 && (data.totalBirdsHarvested + data.totalMortality) <= data.initialCount)) &&
+             (!('totalMeatYieldKg' in data) || (data.totalMeatYieldKg is number && data.totalMeatYieldKg >= 0)) &&
              data.totalEggsUsable is int && data.totalEggsUsable >= 0 &&
              data.totalEggsRejected is int && data.totalEggsRejected >= 0 &&
              data.totalFeedCostKes is number && data.totalFeedCostKes >= 0 &&
@@ -140,11 +143,17 @@ service cloud.firestore {
       return data.farmId == farmId &&
              isValidId(data.flockId) &&
              data.flockName is string && data.flockName.size() >= 1 && data.flockName.size() <= 80 &&
-             data.logType in ['egg_collection', 'feed_issue', 'mortality', 'health_treatment'] &&
+             data.logType in ['egg_collection', 'bird_harvest', 'feed_issue', 'mortality', 'health_treatment'] &&
              data.eggsCollected is int && data.eggsCollected >= 0 &&
              data.eggsRejected is int && data.eggsRejected >= 0 && data.eggsRejected <= data.eggsCollected &&
              data.usableEggs is int && data.usableEggs >= 0 && data.usableEggs == (data.eggsCollected - data.eggsRejected) &&
+             (!('birdsHarvested' in data) || (data.birdsHarvested is int && data.birdsHarvested >= 0)) &&
+             (!('dressedWeightKg' in data) || (data.dressedWeightKg is number && data.dressedWeightKg >= 0)) &&
+             (!('produceInventoryItemId' in data) || (data.produceInventoryItemId is string && isValidId(data.produceInventoryItemId))) &&
+             (!('inventoryCreditQty' in data) || (data.inventoryCreditQty is number && data.inventoryCreditQty >= 0)) &&
+             (!('autoTransferredToRetail' in data) || data.autoTransferredToRetail is bool) &&
              (!('feedItemId' in data) || (data.feedItemId is string && isValidId(data.feedItemId))) &&
+             (!('feedSourceLocation' in data) || data.feedSourceLocation in ['central_store', 'poultry', 'crops']) &&
              data.feedQty is number && data.feedQty >= 0 &&
              data.mortalityCount is int && data.mortalityCount >= 0 &&
              data.costKes is number && data.costKes >= 0 &&
@@ -211,6 +220,8 @@ service cloud.firestore {
              data.harvestLossQty is number && data.harvestLossQty >= 0 && data.harvestLossQty <= data.harvestGrossQty &&
              data.usableYieldQty is number && data.usableYieldQty >= 0 &&
              data.qualityGrade is string && data.qualityGrade.size() <= 40 &&
+             (!('autoTransferredToRetail' in data) || data.autoTransferredToRetail is bool) &&
+             (!('sourceLocation' in data) || data.sourceLocation in ['central_store', 'crops']) &&
              data.notes is string && data.notes.size() <= 300 &&
              isValidMemberUids(data) &&
              data.createdByUid is string && data.createdByUid.size() <= 128 &&
@@ -221,8 +232,11 @@ service cloud.firestore {
       return data.farmId == farmId &&
              data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 40 &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
-             data.category in ['eggs', 'crop_produce', 'feed', 'inputs', 'retail_goods', 'equipment'] &&
+             data.category in ['eggs', 'crop_produce', 'meat', 'feed', 'inputs', 'retail_goods', 'equipment'] &&
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+             (!('sourceDepartment' in data) || data.sourceDepartment in ['poultry', 'crops', 'retail_shop', 'general_farm']) &&
+             (!('originBatchId' in data) || (data.originBatchId is string && isValidId(data.originBatchId))) &&
+             (!('originLabel' in data) || (data.originLabel is string && data.originLabel.size() <= 80)) &&
              data.centralStoreQty is number && data.centralStoreQty >= 0 &&
              data.poultryQty is number && data.poultryQty >= 0 &&
              data.cropQty is number && data.cropQty >= 0 &&
@@ -240,7 +254,7 @@ service cloud.firestore {
       return data.farmId == farmId &&
              isValidId(data.itemId) &&
              data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
-             data.movementType in ['purchase', 'egg_production', 'crop_harvest', 'feed_issue', 'crop_input', 'retail_sale', 'transfer', 'adjustment'] &&
+             data.movementType in ['purchase', 'egg_production', 'bird_harvest', 'crop_harvest', 'feed_issue', 'crop_input', 'retail_sale', 'transfer', 'internal_consumption', 'adjustment'] &&
              data.department in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
              data.quantityDelta is number &&
              data.unitCostKes is number && data.unitCostKes >= 0 &&
@@ -258,6 +272,8 @@ service cloud.firestore {
              data.sourceDepartment in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
              data.destinationDepartment in ['central_store', 'poultry', 'crops', 'retail_shop'] &&
              data.sourceDepartment != data.destinationDepartment &&
+             (!('transferReason' in data) || data.transferReason in ['restock', 'auto_harvest_to_retail', 'crop_to_poultry_feed']) &&
+             (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128)) &&
              data.quantity is number && data.quantity > 0 &&
              data.unitCostKes is number && data.unitCostKes >= 0 &&
              data.notes is string && data.notes.size() <= 300 &&
@@ -316,6 +332,8 @@ service cloud.firestore {
              isValidId(data.itemId) &&
              data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 80 &&
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 24 &&
+             (!('sourceDepartment' in data) || data.sourceDepartment in ['poultry', 'crops', 'retail_shop', 'general_farm']) &&
+             (!('itemCategory' in data) || data.itemCategory in ['eggs', 'crop_produce', 'meat', 'feed', 'inputs', 'retail_goods', 'equipment']) &&
              data.quantity is number && data.quantity > 0 &&
              data.unitPriceKes is number && data.unitPriceKes >= 0 &&
              data.unitCostKes is number && data.unitCostKes >= 0 &&
@@ -555,14 +573,14 @@ service cloud.firestore {
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
                          incoming().keys().hasAll(['farmId', 'name', 'birdType', 'houseName', 'initialCount', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'acquisitionCostKes', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['farmId', 'name', 'birdType', 'houseName', 'initialCount', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'acquisitionCostKes', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'name', 'birdType', 'houseName', 'defaultProduceItemId', 'initialCount', 'currentCount', 'totalMortality', 'totalBirdsHarvested', 'totalMeatYieldKg', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'acquisitionCostKes', 'status', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          isValidFlock(incoming(), farmId);
         allow update: if isValidId(flockId) &&
                          isValidFlock(incoming(), farmId) &&
                          incoming().farmId == existing().farmId &&
                          incoming().createdByUid == existing().createdByUid &&
                          incoming().createdAt == existing().createdAt && (
-                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'houseName', 'currentCount', 'totalMortality', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'status', 'updatedAt'])) ||
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor']) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'houseName', 'defaultProduceItemId', 'currentCount', 'totalMortality', 'totalBirdsHarvested', 'totalMeatYieldKg', 'totalEggsUsable', 'totalEggsRejected', 'totalFeedCostKes', 'status', 'updatedAt'])) ||
                            (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
                          );
         allow delete: if false;
@@ -577,7 +595,7 @@ service cloud.firestore {
                          incoming().createdByUid == request.auth.uid &&
                          exists(/databases/$(database)/documents/farms/$(farmId)/flocks/$(incoming().flockId)) &&
                          incoming().keys().hasAll(['farmId', 'flockId', 'flockName', 'logType', 'eggsCollected', 'eggsRejected', 'usableEggs', 'feedQty', 'mortalityCount', 'costKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['farmId', 'flockId', 'flockName', 'logType', 'eggsCollected', 'eggsRejected', 'usableEggs', 'feedItemId', 'feedQty', 'mortalityCount', 'costKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'flockId', 'flockName', 'logType', 'eggsCollected', 'eggsRejected', 'usableEggs', 'birdsHarvested', 'dressedWeightKg', 'produceInventoryItemId', 'inventoryCreditQty', 'autoTransferredToRetail', 'feedItemId', 'feedSourceLocation', 'feedQty', 'mortalityCount', 'costKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          isValidPoultryLog(incoming(), farmId);
         allow update: if isValidId(logId) &&
                          isValidPoultryLog(incoming(), farmId) &&
@@ -663,7 +681,7 @@ service cloud.firestore {
                          incoming().createdByUid == request.auth.uid &&
                          exists(/databases/$(database)/documents/farms/$(farmId)/crops/$(incoming().cropId)) &&
                          incoming().keys().hasAll(['farmId', 'cropId', 'cropName', 'activityType', 'quantityUsed', 'costKes', 'harvestGrossQty', 'harvestLossQty', 'usableYieldQty', 'qualityGrade', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['farmId', 'cropId', 'cropName', 'activityType', 'inventoryItemId', 'quantityUsed', 'costKes', 'harvestGrossQty', 'harvestLossQty', 'usableYieldQty', 'qualityGrade', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'cropId', 'cropName', 'activityType', 'inventoryItemId', 'quantityUsed', 'costKes', 'harvestGrossQty', 'harvestLossQty', 'usableYieldQty', 'qualityGrade', 'autoTransferredToRetail', 'sourceLocation', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          isValidCropActivity(incoming(), farmId);
         allow update: if isValidId(activityId) &&
                          isValidCropActivity(incoming(), farmId) &&
@@ -683,14 +701,14 @@ service cloud.firestore {
                          hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
                          incoming().keys().hasAll(['farmId', 'sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['farmId', 'sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'sku', 'name', 'category', 'unit', 'sourceDepartment', 'originBatchId', 'originLabel', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          isValidInventoryItem(incoming(), farmId);
         allow update: if isValidId(itemId) &&
                          isValidInventoryItem(incoming(), farmId) &&
                          incoming().farmId == existing().farmId &&
                          incoming().createdByUid == existing().createdByUid &&
                          incoming().createdAt == existing().createdAt && (
-                           (hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'updatedAt'])) ||
+                           (hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && incoming().diff(existing()).affectedKeys().hasOnly(['sku', 'name', 'category', 'unit', 'sourceDepartment', 'originBatchId', 'originLabel', 'centralStoreQty', 'poultryQty', 'cropQty', 'retailQty', 'totalQty', 'avgUnitCostKes', 'retailPriceKes', 'reorderThreshold', 'updatedAt'])) ||
                            (hasRole(farmId, ['cashier']) && incoming().diff(existing()).affectedKeys().hasOnly(['retailQty', 'totalQty', 'updatedAt']) && incoming().retailQty < existing().retailQty && incoming().totalQty < existing().totalQty) ||
                            (isFarmAdmin(farmId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
                          );
@@ -726,7 +744,7 @@ service cloud.firestore {
                          incoming().createdByUid == request.auth.uid &&
                          exists(/databases/$(database)/documents/farms/$(farmId)/inventoryItems/$(incoming().itemId)) &&
                          incoming().keys().hasAll(['farmId', 'itemId', 'itemName', 'sourceDepartment', 'destinationDepartment', 'quantity', 'unitCostKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['farmId', 'itemId', 'itemName', 'sourceDepartment', 'destinationDepartment', 'quantity', 'unitCostKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['farmId', 'itemId', 'itemName', 'sourceDepartment', 'destinationDepartment', 'transferReason', 'referenceId', 'quantity', 'unitCostKes', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          isValidStockTransfer(incoming(), farmId);
         allow update: if isValidId(transferId) &&
                          isValidStockTransfer(incoming(), farmId) &&
@@ -809,7 +827,7 @@ service cloud.firestore {
                            incoming().createdByUid == request.auth.uid &&
                            existsAfter(/databases/$(database)/documents/farms/$(farmId)/sales/$(saleId)) &&
                            incoming().keys().hasAll(['farmId', 'saleId', 'itemId', 'itemName', 'unit', 'quantity', 'unitPriceKes', 'unitCostKes', 'lineTotalKes', 'lineCogsKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                           incoming().keys().hasOnly(['farmId', 'saleId', 'itemId', 'itemName', 'unit', 'quantity', 'unitPriceKes', 'unitCostKes', 'lineTotalKes', 'lineCogsKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['farmId', 'saleId', 'itemId', 'itemName', 'unit', 'sourceDepartment', 'itemCategory', 'quantity', 'unitPriceKes', 'unitCostKes', 'lineTotalKes', 'lineCogsKes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                            isValidSaleLineItem(incoming(), farmId, saleId);
           allow update: if isValidId(lineId) &&
                            isValidSaleLineItem(incoming(), farmId, saleId) &&

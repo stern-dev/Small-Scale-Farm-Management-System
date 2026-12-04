@@ -57,14 +57,33 @@ enum class StockLocation(val wire: String, val label: String) {
 enum class InventoryCategory(val wire: String, val label: String) {
     EGGS("eggs", "Eggs"),
     CROP_PRODUCE("crop_produce", "Crop Produce"),
+    MEAT("meat", "Poultry Meat"),
     FEED("feed", "Poultry Feed"),
     INPUTS("inputs", "Farm Inputs"),
     RETAIL_GOODS("retail_goods", "Retail Goods"),
     EQUIPMENT("equipment", "Equipment");
 
+    fun defaultSourceDepartment(): Department = when (this) {
+        EGGS, MEAT -> Department.POULTRY
+        CROP_PRODUCE -> Department.CROPS
+        RETAIL_GOODS -> Department.RETAIL_SHOP
+        FEED, INPUTS, EQUIPMENT -> Department.GENERAL_FARM
+    }
+
     companion object {
         fun fromWire(raw: String?): InventoryCategory =
             entries.firstOrNull { it.wire == raw } ?: RETAIL_GOODS
+    }
+}
+
+enum class TransferReason(val wire: String, val label: String) {
+    RESTOCK("restock", "Dept Restock"),
+    AUTO_HARVEST_TO_RETAIL("auto_harvest_to_retail", "Auto-Transfer to Retail"),
+    CROP_TO_POULTRY_FEED("crop_to_poultry_feed", "Crop -> Poultry Feed");
+
+    companion object {
+        fun fromWire(raw: String?): TransferReason =
+            entries.firstOrNull { it.wire == raw } ?: RESTOCK
     }
 }
 
@@ -194,9 +213,12 @@ data class Flock(
     val name: String = "",
     val birdType: String = BirdType.LAYERS.wire,
     val houseName: String = "",
+    val defaultProduceItemId: String? = null,
     val initialCount: Long = 0L,
     val currentCount: Long = 0L,
     val totalMortality: Long = 0L,
+    val totalBirdsHarvested: Long = 0L,
+    val totalMeatYieldKg: Double = 0.0,
     val totalEggsUsable: Long = 0L,
     val totalEggsRejected: Long = 0L,
     val totalFeedCostKes: Double = 0.0,
@@ -219,7 +241,13 @@ data class PoultryLog(
     val eggsCollected: Long = 0L,
     val eggsRejected: Long = 0L,
     val usableEggs: Long = 0L,
+    val birdsHarvested: Long = 0L,
+    val dressedWeightKg: Double = 0.0,
+    val produceInventoryItemId: String? = null,
+    val inventoryCreditQty: Double = 0.0,
+    val autoTransferredToRetail: Boolean = false,
     val feedItemId: String? = null,
+    val feedSourceLocation: String? = null,
     val feedQty: Double = 0.0,
     val mortalityCount: Long = 0L,
     val costKes: Double = 0.0,
@@ -302,6 +330,8 @@ data class CropActivity(
     val harvestLossQty: Double = 0.0,
     val usableYieldQty: Double = 0.0,
     val qualityGrade: String = "",
+    val autoTransferredToRetail: Boolean = false,
+    val sourceLocation: String? = null,
     val notes: String = "",
     val memberUids: List<String> = emptyList(),
     val createdByUid: String = "",
@@ -318,6 +348,9 @@ data class InventoryItem(
     val name: String = "",
     val category: String = InventoryCategory.RETAIL_GOODS.wire,
     val unit: String = "pcs",
+    val sourceDepartment: String = Department.GENERAL_FARM.wire,
+    val originBatchId: String? = null,
+    val originLabel: String? = null,
     val centralStoreQty: Double = 0.0,
     val poultryQty: Double = 0.0,
     val cropQty: Double = 0.0,
@@ -337,6 +370,8 @@ data class InventoryItem(
         StockLocation.CROPS -> cropQty
         StockLocation.RETAIL_SHOP -> retailQty
     }
+
+    fun originDepartment(): Department = Department.fromWire(sourceDepartment)
 }
 
 @Keep
@@ -367,6 +402,8 @@ data class StockTransfer(
     val itemName: String = "",
     val sourceDepartment: String = StockLocation.CENTRAL_STORE.wire,
     val destinationDepartment: String = StockLocation.RETAIL_SHOP.wire,
+    val transferReason: String = TransferReason.RESTOCK.wire,
+    val referenceId: String? = null,
     val quantity: Double = 0.0,
     val unitCostKes: Double = 0.0,
     val notes: String = "",
@@ -441,6 +478,8 @@ data class SaleLineItem(
     val itemId: String = "",
     val itemName: String = "",
     val unit: String = "",
+    val sourceDepartment: String = Department.RETAIL_SHOP.wire,
+    val itemCategory: String = InventoryCategory.RETAIL_GOODS.wire,
     val quantity: Double = 0.0,
     val unitPriceKes: Double = 0.0,
     val unitCostKes: Double = 0.0,

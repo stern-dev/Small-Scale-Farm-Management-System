@@ -650,3 +650,271 @@ test("Dynamic per-farm Manager limits, invitedName pre-registration, and deactiv
   );
 });
 
+test("Cross-department Poultry, Crop, Shared Inventory, Transfers, and Retail provenance schemas", async () => {
+  await seedFarmWithRoles();
+  const ts = pastDate();
+  const allMembers = [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID];
+  const supervisorDb = authCtx(SUPERVISOR_UID, "sup@mamafarm.ke").firestore();
+  const cashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke").firestore();
+
+  // 1. Supervisor creates origin-tagged Meat & Crop Produce inventory SKUs
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_broiler_meat").set({
+      farmId: FARM_ID,
+      sku: "MEAT-BRL-01",
+      name: "Dressed Broiler Chicken",
+      category: "meat",
+      unit: "kg",
+      sourceDepartment: "poultry",
+      originLabel: "House B Broilers",
+      centralStoreQty: 0,
+      poultryQty: 0,
+      cropQty: 0,
+      retailQty: 0,
+      totalQty: 0,
+      avgUnitCostKes: 0,
+      retailPriceKes: 580,
+      reorderThreshold: 10,
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_maize").set({
+      farmId: FARM_ID,
+      sku: "CRP-MZE-01",
+      name: "Dry Maize Grain",
+      category: "crop_produce",
+      unit: "kg",
+      sourceDepartment: "crops",
+      originLabel: "Block 2 Maize",
+      centralStoreQty: 0,
+      poultryQty: 0,
+      cropQty: 200,
+      retailQty: 0,
+      totalQty: 200,
+      avgUnitCostKes: 42,
+      retailPriceKes: 70,
+      reorderThreshold: 20,
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 2. Supervisor creates broiler flock linked to Meat SKU and records bird harvest + auto-transfer
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").doc("flock_broiler").set({
+      farmId: FARM_ID,
+      name: "Broiler Batch 1",
+      birdType: "broilers",
+      houseName: "House B",
+      defaultProduceItemId: "item_broiler_meat",
+      initialCount: 100,
+      currentCount: 100,
+      totalMortality: 0,
+      totalBirdsHarvested: 0,
+      totalMeatYieldKg: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 20000,
+      acquisitionCostKes: 15000,
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const harvestBatch = supervisorDb.batch();
+  harvestBatch.update(supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").doc("flock_broiler"), {
+    currentCount: 75,
+    totalBirdsHarvested: 25,
+    totalMeatYieldKg: 42.5,
+    updatedAt: pastDate(1000),
+  });
+  harvestBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("poultryLogs").doc("log_harvest_1"), {
+    farmId: FARM_ID,
+    flockId: "flock_broiler",
+    flockName: "Broiler Batch 1",
+    logType: "bird_harvest",
+    eggsCollected: 0,
+    eggsRejected: 0,
+    usableEggs: 0,
+    birdsHarvested: 25,
+    dressedWeightKg: 42.5,
+    produceInventoryItemId: "item_broiler_meat",
+    inventoryCreditQty: 42.5,
+    autoTransferredToRetail: true,
+    feedQty: 0,
+    mortalityCount: 0,
+    costKes: 8750,
+    notes: "First broiler dress-out",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  harvestBatch.update(supervisorDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_broiler_meat"), {
+    originBatchId: "flock_broiler",
+    retailQty: 42.5,
+    totalQty: 42.5,
+    avgUnitCostKes: 205.88,
+    updatedAt: pastDate(1000),
+  });
+  harvestBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("stockMovements").doc("mv_bh_1"), {
+    farmId: FARM_ID,
+    itemId: "item_broiler_meat",
+    itemName: "Dressed Broiler Chicken",
+    movementType: "bird_harvest",
+    department: "poultry",
+    quantityDelta: 42.5,
+    unitCostKes: 205.88,
+    referenceId: "log_harvest_1",
+    notes: "Harvested 25 birds",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  harvestBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("stockTransfers").doc("tr_auto_1"), {
+    farmId: FARM_ID,
+    itemId: "item_broiler_meat",
+    itemName: "Dressed Broiler Chicken",
+    sourceDepartment: "poultry",
+    destinationDepartment: "retail_shop",
+    transferReason: "auto_harvest_to_retail",
+    referenceId: "log_harvest_1",
+    quantity: 42.5,
+    unitCostKes: 205.88,
+    notes: "Auto-transferred to Retail Shop",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(harvestBatch.commit());
+
+  // 3. Cannot harvest more birds than initialCount minus mortality
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").doc("flock_broiler").update({
+      currentCount: 0,
+      totalBirdsHarvested: 105,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 4. Internal crop-to-poultry feed transfer + internal_consumption movement succeeds
+  const feedBatch = supervisorDb.batch();
+  feedBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("stockTransfers").doc("tr_feed_1"), {
+    farmId: FARM_ID,
+    itemId: "item_maize",
+    itemName: "Dry Maize Grain",
+    sourceDepartment: "crops",
+    destinationDepartment: "poultry",
+    transferReason: "crop_to_poultry_feed",
+    referenceId: "log_feed_1",
+    quantity: 30,
+    unitCostKes: 42,
+    notes: "Internal feed from Crop Store",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  feedBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("stockMovements").doc("mv_feed_1"), {
+    farmId: FARM_ID,
+    itemId: "item_maize",
+    itemName: "Dry Maize Grain",
+    movementType: "internal_consumption",
+    department: "poultry",
+    quantityDelta: -30,
+    unitCostKes: 42,
+    referenceId: "log_feed_1",
+    notes: "Issued 30 kg crop produce to Broiler Batch 1",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  feedBatch.set(supervisorDb.collection("farms").doc(FARM_ID).collection("poultryLogs").doc("log_feed_1"), {
+    farmId: FARM_ID,
+    flockId: "flock_broiler",
+    flockName: "Broiler Batch 1",
+    logType: "feed_issue",
+    eggsCollected: 0,
+    eggsRejected: 0,
+    usableEggs: 0,
+    feedItemId: "item_maize",
+    feedSourceLocation: "crops",
+    feedQty: 30,
+    mortalityCount: 0,
+    costKes: 1260,
+    notes: "Homegrown maize ration",
+    memberUids: allMembers,
+    createdByUid: SUPERVISOR_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(feedBatch.commit());
+
+  // 5. Cashier sells poultry meat with origin tags on SaleLineItem; cannot modify sourceDepartment
+  const posBatch = cashierDb.batch();
+  const saleRef = cashierDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_meat_1");
+  posBatch.set(saleRef, {
+    farmId: FARM_ID,
+    receiptNumber: "MF-M001",
+    customerName: "Walk-in Customer",
+    subtotalKes: 1160,
+    discountKes: 0,
+    totalKes: 1160,
+    cogsKes: 411.76,
+    paymentMethod: "cash",
+    itemCount: 1,
+    itemsSummary: "Dressed Broiler Chicken x2",
+    cashierUid: CASHIER_UID,
+    cashierName: "Grace Achieng",
+    voided: false,
+    memberUids: allMembers,
+    createdByUid: CASHIER_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  posBatch.set(saleRef.collection("items").doc("line_meat_1"), {
+    farmId: FARM_ID,
+    saleId: "sale_meat_1",
+    itemId: "item_broiler_meat",
+    itemName: "Dressed Broiler Chicken",
+    unit: "kg",
+    sourceDepartment: "poultry",
+    itemCategory: "meat",
+    quantity: 2,
+    unitPriceKes: 580,
+    unitCostKes: 205.88,
+    lineTotalKes: 1160,
+    lineCogsKes: 411.76,
+    memberUids: allMembers,
+    createdByUid: CASHIER_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  posBatch.update(cashierDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_broiler_meat"), {
+    retailQty: 40.5,
+    totalQty: 40.5,
+    updatedAt: pastDate(400),
+  });
+  await assertSucceeds(posBatch.commit());
+
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("inventoryItems").doc("item_broiler_meat").update({
+      sourceDepartment: "retail_shop",
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+

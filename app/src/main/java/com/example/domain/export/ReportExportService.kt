@@ -64,10 +64,10 @@ object ReportExportService {
                 sb.appendLine("Inventory Valuation,${wallets.inventoryValuationKes}")
             }
             ReportKind.INVENTORY_VALUATION -> {
-                sb.appendLine("SKU,Name,Category,Unit,Central,Poultry,Crops,Retail,Total,AvgUnitCost_KES,RetailPrice_KES,Valuation_KES")
+                sb.appendLine("SKU,Name,Category,Unit,Central,Poultry,Crops,Retail,Total,AvgUnitCost_KES,RetailPrice_KES,Valuation_KES,SourceDept,Origin")
                 inventory.forEach { i ->
                     val valKes = BusinessCalculations.roundCurrency(i.totalQty * i.avgUnitCostKes)
-                    sb.appendLine("${csvEsc(i.sku)},${csvEsc(i.name)},${csvEsc(i.category)},${csvEsc(i.unit)},${i.centralStoreQty},${i.poultryQty},${i.cropQty},${i.retailQty},${i.totalQty},${i.avgUnitCostKes},${i.retailPriceKes},$valKes")
+                    sb.appendLine("${csvEsc(i.sku)},${csvEsc(i.name)},${csvEsc(i.category)},${csvEsc(i.unit)},${i.centralStoreQty},${i.poultryQty},${i.cropQty},${i.retailQty},${i.totalQty},${i.avgUnitCostKes},${i.retailPriceKes},$valKes,${csvEsc(i.originDepartment().label)},${csvEsc(i.originLabel ?: "")}")
                 }
             }
             ReportKind.SALES_MPESA -> {
@@ -81,7 +81,8 @@ object ReportExportService {
                 sb.appendLine("Type,Name,Location_Or_Plot,Status,Primary_Metric,Secondary_Metric,Cost_KES")
                 flocks.forEach { f ->
                     val mortPct = FormatUtils.formatPercent(BusinessCalculations.flockMortalityRatePercent(f))
-                    sb.appendLine("Poultry Flock,${csvEsc(f.name)},${csvEsc(f.houseName)},${csvEsc(f.status)},Usable Eggs: ${f.totalEggsUsable},Live Birds: ${f.currentCount} (Mort $mortPct),${f.totalFeedCostKes + f.acquisitionCostKes}")
+                    val harvestInfo = if (f.totalBirdsHarvested > 0L) " | Harvested: ${f.totalBirdsHarvested} (${f.totalMeatYieldKg} kg)" else ""
+                    sb.appendLine("Poultry Flock,${csvEsc(f.name)},${csvEsc(f.houseName)},${csvEsc(f.status)},Usable Eggs: ${f.totalEggsUsable},Live Birds: ${f.currentCount} (Mort $mortPct)$harvestInfo,${f.totalFeedCostKes + f.acquisitionCostKes}")
                 }
                 crops.forEach { c ->
                     val unitCost = BusinessCalculations.cropCostPerUsableUnit(c)
@@ -253,9 +254,17 @@ object ReportExportService {
             }
             ReportKind.INVENTORY_VALUATION -> {
                 add("INVENTORY VALUATION (Total: ${FormatUtils.formatKes(wallets.inventoryValuationKes)})")
+                val byOrigin = BusinessCalculations.calculateInventoryValuationByOrigin(inventory)
+                byOrigin.forEach { (dept, valKes) ->
+                    if (valKes > 0.0) {
+                        add("  Origin ${dept.label}: ${FormatUtils.formatKes(valKes)}")
+                    }
+                }
+                add("")
                 inventory.forEach { i ->
                     val valKes = i.totalQty * i.avgUnitCostKes
-                    add("[${i.sku}] ${i.name}: Total ${FormatUtils.formatQty(i.totalQty, i.unit)} (Retail ${i.retailQty}, Central ${i.centralStoreQty}) = ${FormatUtils.formatKes(valKes)}")
+                    val originTag = i.originLabel?.takeIf { it.isNotBlank() }?.let { "${i.originDepartment().label} - $it" } ?: i.originDepartment().label
+                    add("[${i.sku}] ${i.name} ($originTag): Total ${FormatUtils.formatQty(i.totalQty, i.unit)} (Retail ${i.retailQty}, Central ${i.centralStoreQty}) = ${FormatUtils.formatKes(valKes)}")
                 }
             }
             ReportKind.SALES_MPESA -> {
@@ -268,7 +277,8 @@ object ReportExportService {
                 add("POULTRY FLOCKS")
                 flocks.forEach { f ->
                     val mort = FormatUtils.formatPercent(BusinessCalculations.flockMortalityRatePercent(f))
-                    add("${f.name} (${f.houseName}): Live ${f.currentCount}/${f.initialCount} (Mort $mort) | Usable Eggs ${f.totalEggsUsable} | Feed ${FormatUtils.formatKes(f.totalFeedCostKes)}")
+                    val harvestSeg = if (f.totalBirdsHarvested > 0L) " | Harvested ${f.totalBirdsHarvested} (${f.totalMeatYieldKg} kg)" else ""
+                    add("${f.name} (${f.houseName}): Live ${f.currentCount}/${f.initialCount} (Mort $mort)$harvestSeg | Usable Eggs ${f.totalEggsUsable} | Feed ${FormatUtils.formatKes(f.totalFeedCostKes)}")
                 }
                 add("")
                 add("CROP CYCLES")

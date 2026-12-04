@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -121,6 +122,7 @@ private fun PoultryTab(
 ) {
     var showNewFlock by remember { mutableStateOf(false) }
     var eggFlock by remember { mutableStateOf<Flock?>(null) }
+    var harvestFlock by remember { mutableStateOf<Flock?>(null) }
     var feedFlock by remember { mutableStateOf<Flock?>(null) }
     var healthFlock by remember { mutableStateOf<Flock?>(null) }
 
@@ -206,28 +208,66 @@ private fun PoultryTab(
                                 color = CobaltAccent
                             )
                         }
+                        if (flock.totalBirdsHarvested > 0L || flock.birdType != BirdType.LAYERS.wire) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    "Harvested: ${flock.totalBirdsHarvested} birds",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldPrimary
+                                )
+                                Text(
+                                    "Meat Yield: ${FormatUtils.formatQty(flock.totalMeatYieldKg, "kg")}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
                         if (capabilities.canManagePoultry && flock.status == "active") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { eggFlock = flock },
-                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("Eggs")
+                                    OutlinedButton(
+                                        onClick = { eggFlock = flock },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("flock_eggs_${flock.id}")
+                                    ) {
+                                        Text("Eggs")
+                                    }
+                                    Button(
+                                        onClick = { harvestFlock = flock },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("flock_harvest_${flock.id}")
+                                    ) {
+                                        Text("Harvest")
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = { feedFlock = flock },
-                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("Feed")
-                                }
-                                OutlinedButton(
-                                    onClick = { healthFlock = flock },
-                                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
-                                ) {
-                                    Text("Health")
+                                    OutlinedButton(
+                                        onClick = { feedFlock = flock },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("flock_feed_${flock.id}")
+                                    ) {
+                                        Text("Feed")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { healthFlock = flock },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("flock_health_${flock.id}")
+                                    ) {
+                                        Text("Health")
+                                    }
                                 }
                             }
                         }
@@ -253,8 +293,14 @@ private fun PoultryTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${log.flockName} • ${log.logType.replace('_', ' ').uppercase()}", style = MaterialTheme.typography.labelMedium)
                             val detail = when (log.logType) {
-                                "egg_collection" -> "Usable: ${log.usableEggs}, Rejected: ${log.eggsRejected}"
-                                "feed_issue" -> "Issued qty ${log.feedQty} • Cost ${FormatUtils.formatKes(log.costKes)}"
+                                "egg_collection" -> "Usable: ${log.usableEggs}, Rejected: ${log.eggsRejected}" +
+                                    if (log.autoTransferredToRetail) " • -> Retail Shop" else ""
+                                "bird_harvest" -> "Harvested ${log.birdsHarvested} bird(s) (${log.dressedWeightKg} kg) • Alloc Cost ${FormatUtils.formatKes(log.costKes)}" +
+                                    if (log.autoTransferredToRetail) " • -> Retail Shop" else ""
+                                "feed_issue" -> {
+                                    val src = log.feedSourceLocation?.let { " from ${StockLocation.fromWire(it).label}" } ?: ""
+                                    "Issued qty ${log.feedQty}$src • Cost ${FormatUtils.formatKes(log.costKes)}"
+                                }
                                 "mortality" -> "Mortality: ${log.mortalityCount} birds"
                                 else -> "Treatment cost ${FormatUtils.formatKes(log.costKes)}"
                             }
@@ -272,11 +318,17 @@ private fun PoultryTab(
     }
 
     if (showNewFlock) {
+        val produceOptions = remember(snapshot.inventory) {
+            snapshot.inventory.filter {
+                it.category == InventoryCategory.EGGS.wire || it.category == InventoryCategory.MEAT.wire
+            }
+        }
         NewFlockDialog(
+            produceItems = produceOptions,
             isSubmitting = isSubmitting,
             onDismiss = { showNewFlock = false },
-            onSubmit = { name, type, house, count, cost, postExp, method, code ->
-                viewModel.createFlock(farm, member, name, type, house, count, cost, postExp, method, code)
+            onSubmit = { name, type, house, count, cost, postExp, method, code, defaultProduceId ->
+                viewModel.createFlock(farm, member, name, type, house, count, cost, postExp, method, code, defaultProduceId)
                 showNewFlock = false
             }
         )
@@ -288,9 +340,22 @@ private fun PoultryTab(
             eggItems = snapshot.inventory.filter { it.category == InventoryCategory.EGGS.wire },
             isSubmitting = isSubmitting,
             onDismiss = { eggFlock = null },
-            onSubmit = { collected, rejected, itemId, creditQty, notes ->
-                viewModel.recordEggProduction(farm, member, flock.id, collected, rejected, itemId, creditQty, notes)
+            onSubmit = { collected, rejected, itemId, creditQty, autoTransfer, notes ->
+                viewModel.recordEggProduction(farm, member, flock.id, collected, rejected, itemId, creditQty, autoTransfer, notes)
                 eggFlock = null
+            }
+        )
+    }
+
+    harvestFlock?.let { flock ->
+        BirdHarvestDialog(
+            flock = flock,
+            meatItems = snapshot.inventory.filter { it.category == InventoryCategory.MEAT.wire },
+            isSubmitting = isSubmitting,
+            onDismiss = { harvestFlock = null },
+            onSubmit = { birdsHarvested, dressedWeightKg, itemId, creditQty, autoTransfer, notes ->
+                viewModel.recordBirdHarvest(farm, member, flock.id, birdsHarvested, dressedWeightKg, itemId, creditQty, autoTransfer, notes)
+                harvestFlock = null
             }
         )
     }
@@ -428,9 +493,11 @@ private fun CropsTab(
                     Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("${act.cropName} • ${act.activityType.replace('_', ' ').uppercase()}", style = MaterialTheme.typography.labelMedium)
                         val summary = if (act.activityType == "harvest") {
-                            "Usable ${act.usableYieldQty}, Loss ${act.harvestLossQty} • Grade ${act.qualityGrade.ifBlank { "A" }}"
+                            "Usable ${act.usableYieldQty}, Loss ${act.harvestLossQty} • Grade ${act.qualityGrade.ifBlank { "A" }}" +
+                                if (act.autoTransferredToRetail) " • -> Retail Shop" else ""
                         } else {
-                            "Qty ${act.quantityUsed} • Cost ${FormatUtils.formatKes(act.costKes)}"
+                            val srcLabel = act.sourceLocation?.let { " from ${StockLocation.fromWire(it).label}" } ?: ""
+                            "Qty ${act.quantityUsed}$srcLabel • Cost ${FormatUtils.formatKes(act.costKes)}"
                         }
                         Text(summary, style = MaterialTheme.typography.bodySmall)
                         if (act.notes.isNotBlank()) {
@@ -447,10 +514,11 @@ private fun CropsTab(
         PlantCropDialog(
             plots = snapshot.plots,
             seasons = snapshot.seasons,
+            produceItems = snapshot.inventory.filter { it.category == InventoryCategory.CROP_PRODUCE.wire },
             isSubmitting = isSubmitting,
             onDismiss = { showPlantDialog = false },
-            onSubmit = { name, variety, plot, season, planted, expected ->
-                viewModel.plantCrop(farm, member, name, variety, plot, season, planted, expected)
+            onSubmit = { name, variety, plot, season, planted, expected, produceItemId ->
+                viewModel.plantCrop(farm, member, name, variety, plot, season, planted, expected, produceItemId)
                 showPlantDialog = false
             }
         )
@@ -475,8 +543,8 @@ private fun CropsTab(
             produceItems = snapshot.inventory.filter { it.category == InventoryCategory.CROP_PRODUCE.wire },
             isSubmitting = isSubmitting,
             onDismiss = { harvestCrop = null },
-            onSubmit = { itemId, gross, loss, grade, releasePlot, notes ->
-                viewModel.recordCropHarvest(farm, member, crop.id, itemId, gross, loss, grade, releasePlot, notes)
+            onSubmit = { itemId, gross, loss, grade, releasePlot, autoTransfer, notes ->
+                viewModel.recordCropHarvest(farm, member, crop.id, itemId, gross, loss, grade, releasePlot, autoTransfer, notes)
                 harvestCrop = null
             }
         )
@@ -657,15 +725,17 @@ private fun PlotsAndSeasonsTab(
 
 @Composable
 private fun NewFlockDialog(
+    produceItems: List<InventoryItem>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, BirdType, String, Long, Double, Boolean, PaymentMethod, String?) -> Unit
+    onSubmit: (String, BirdType, String, Long, Double, Boolean, PaymentMethod, String?, String?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var birdType by remember { mutableStateOf(BirdType.LAYERS) }
     var house by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("") }
     var cost by remember { mutableStateOf("0") }
+    var defaultProduce by remember { mutableStateOf<InventoryItem?>(null) }
     var recordExpense by remember { mutableStateOf(false) }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var mpesaCode by remember { mutableStateOf("") }
@@ -690,6 +760,15 @@ private fun NewFlockDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true
                 )
+                if (produceItems.isNotEmpty()) {
+                    DropdownSelector(
+                        label = "Default Produce SKU (optional)",
+                        options = listOf<InventoryItem?>(null) + produceItems,
+                        selected = defaultProduce,
+                        itemLabel = { it?.let { "${it.name} (${it.unit})" } ?: "Assign later at harvest" },
+                        onSelected = { defaultProduce = it }
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = recordExpense, onCheckedChange = { recordExpense = it })
                     Text("Post acquisition cost to Ledger")
@@ -705,7 +784,12 @@ private fun NewFlockDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onSubmit(name, birdType, house, count.toLongOrNull() ?: 0L, cost.toDoubleOrNull() ?: 0.0, recordExpense, method, mpesaCode)
+                    onSubmit(
+                        name, birdType, house,
+                        count.toLongOrNull() ?: 0L,
+                        cost.toDoubleOrNull() ?: 0.0,
+                        recordExpense, method, mpesaCode, defaultProduce?.id
+                    )
                 },
                 enabled = !isSubmitting && name.isNotBlank() && house.isNotBlank() && (count.toLongOrNull() ?: 0L) > 0L
             ) { Text("Create Flock") }
@@ -715,18 +799,27 @@ private fun NewFlockDialog(
 }
 
 @Composable
-private fun EggCollectionDialog(
+internal fun EggCollectionDialog(
     flock: Flock,
     eggItems: List<InventoryItem>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (Long, Long, String?, Double, String) -> Unit
+    onSubmit: (Long, Long, String?, Double, Boolean, String) -> Unit
 ) {
     var collected by remember { mutableStateOf("") }
     var rejected by remember { mutableStateOf("0") }
-    var targetItem by remember { mutableStateOf(eggItems.firstOrNull()) }
+    var targetItem by remember(flock.id, eggItems) {
+        mutableStateOf(
+            eggItems.firstOrNull { it.id == flock.defaultProduceItemId } ?: eggItems.firstOrNull()
+        )
+    }
     var creditQty by remember { mutableStateOf("") }
+    var autoTransferToRetail by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
+
+    val colVal = collected.toLongOrNull() ?: 0L
+    val rejVal = rejected.toLongOrNull() ?: 0L
+    val usableEggs = (colVal - rejVal).coerceAtLeast(0L)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -737,29 +830,51 @@ private fun EggCollectionDialog(
                     value = collected, onValueChange = { collected = it },
                     label = { Text("Gross Eggs Collected (pcs)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.testTag("egg_collected_input")
                 )
                 OutlinedTextField(
                     value = rejected, onValueChange = { rejected = it },
                     label = { Text("Damaged / Rejected Eggs (pcs)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.testTag("egg_rejected_input")
                 )
+                if (colVal > 0L && rejVal in 0L..colVal) {
+                    Text(
+                        "Usable Eggs: $usableEggs pcs",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldPrimary
+                    )
+                }
                 if (eggItems.isNotEmpty()) {
                     DropdownSelector(
                         label = "Credit Usable Eggs to Inventory",
                         options = listOf<InventoryItem?>(null) + eggItems,
                         selected = targetItem,
                         itemLabel = { it?.let { "${it.name} (${it.unit})" } ?: "Do not credit inventory" },
-                        onSelected = { targetItem = it }
+                        onSelected = {
+                            targetItem = it
+                            if (it == null) autoTransferToRetail = false
+                        }
                     )
                     if (targetItem != null) {
                         OutlinedTextField(
                             value = creditQty, onValueChange = { creditQty = it },
                             label = { Text("Quantity in ${targetItem?.unit ?: "units"} (e.g. trays or pcs)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true
+                            singleLine = true,
+                            modifier = Modifier.testTag("egg_credit_qty_input")
                         )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = autoTransferToRetail,
+                                onCheckedChange = { autoTransferToRetail = it },
+                                enabled = usableEggs > 0L,
+                                modifier = Modifier.testTag("egg_autotransfer_checkbox")
+                            )
+                            Text("Auto-transfer usable eggs to Retail Shop")
+                        }
                     }
                 } else {
                     Text(
@@ -772,13 +887,12 @@ private fun EggCollectionDialog(
             }
         },
         confirmButton = {
-            val colVal = collected.toLongOrNull() ?: 0L
-            val rejVal = rejected.toLongOrNull() ?: 0L
             val crQty = creditQty.toDoubleOrNull() ?: 0.0
-            val validTarget = targetItem == null || crQty > 0.0 || (colVal - rejVal) == 0L
+            val validTarget = targetItem == null || crQty > 0.0 || usableEggs == 0L
             Button(
-                onClick = { onSubmit(colVal, rejVal, targetItem?.id, crQty, notes) },
-                enabled = !isSubmitting && colVal > 0L && rejVal in 0L..colVal && validTarget
+                onClick = { onSubmit(colVal, rejVal, targetItem?.id, crQty, autoTransferToRetail, notes) },
+                enabled = !isSubmitting && colVal > 0L && rejVal in 0L..colVal && validTarget,
+                modifier = Modifier.testTag("egg_submit_button")
             ) { Text("Record Production") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -786,7 +900,131 @@ private fun EggCollectionDialog(
 }
 
 @Composable
-private fun FeedIssueDialog(
+internal fun BirdHarvestDialog(
+    flock: Flock,
+    meatItems: List<InventoryItem>,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (Long, Double, String?, Double, Boolean, String) -> Unit
+) {
+    var birdsInput by remember { mutableStateOf("") }
+    var weightInput by remember { mutableStateOf("") }
+    var targetItem by remember(flock.id, meatItems) {
+        mutableStateOf(
+            meatItems.firstOrNull { it.id == flock.defaultProduceItemId } ?: meatItems.firstOrNull()
+        )
+    }
+    var creditQtyInput by remember { mutableStateOf("") }
+    var autoTransferToRetail by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf("") }
+
+    val birdsVal = birdsInput.toLongOrNull() ?: 0L
+    val weightVal = weightInput.toDoubleOrNull() ?: 0.0
+    val creditVal = creditQtyInput.toDoubleOrNull() ?: 0.0
+    val allocatedCost = BusinessCalculations.allocatedFlockHarvestCostKes(flock, birdsVal)
+    val estimatedUnitCost = if (creditVal > 0.0 && allocatedCost > 0.0) {
+        BusinessCalculations.roundCurrency(allocatedCost / creditVal)
+    } else 0.0
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Harvest Birds — ${flock.name}") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Live Birds Available: ${flock.currentCount}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = birdsInput, onValueChange = { birdsInput = it },
+                    label = { Text("Birds to Harvest (Max ${flock.currentCount})") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.testTag("bird_harvest_count_input")
+                )
+                OutlinedTextField(
+                    value = weightInput, onValueChange = { weightInput = it },
+                    label = { Text("Dressed Meat Yield (kg)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.testTag("bird_harvest_weight_input")
+                )
+                if (meatItems.isNotEmpty()) {
+                    DropdownSelector(
+                        label = "Target Poultry Meat SKU",
+                        options = listOf<InventoryItem?>(null) + meatItems,
+                        selected = targetItem,
+                        itemLabel = { it?.let { "${it.name} (${it.unit})" } ?: "Do not stock into inventory" },
+                        onSelected = {
+                            targetItem = it
+                            if (it == null) autoTransferToRetail = false
+                        }
+                    )
+                    if (targetItem != null) {
+                        OutlinedTextField(
+                            value = creditQtyInput, onValueChange = { creditQtyInput = it },
+                            label = { Text("Inventory Credit Qty (${targetItem?.unit ?: "units"})") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.testTag("bird_harvest_credit_qty_input")
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = autoTransferToRetail,
+                                onCheckedChange = { autoTransferToRetail = it },
+                                modifier = Modifier.testTag("bird_harvest_autotransfer_checkbox")
+                            )
+                            Text("Auto-transfer harvested meat to Retail Shop")
+                        }
+                    }
+                } else {
+                    Text(
+                        "Tip: Create a Poultry Meat SKU (Category: Poultry Meat) in Inventory to stock & sell dressed meat in Retail POS.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberWarning
+                    )
+                }
+                if (birdsVal in 1L..flock.currentCount) {
+                    Surface(
+                        color = CobaltAccent.copy(alpha = 0.10f),
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Allocated Batch Cost: ${FormatUtils.formatKes(allocatedCost)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CobaltAccent
+                            )
+                            if (targetItem != null && creditVal > 0.0) {
+                                Text(
+                                    "Stock Valuation Cost: ${FormatUtils.formatKes(estimatedUnitCost)} / ${targetItem?.unit ?: "unit"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = EmeraldPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Harvest Notes") })
+            }
+        },
+        confirmButton = {
+            val validBirds = birdsVal in 1L..flock.currentCount
+            val validWeight = weightVal >= 0.0
+            val validTarget = targetItem == null || creditVal > 0.0
+            Button(
+                onClick = { onSubmit(birdsVal, weightVal, targetItem?.id, creditVal, autoTransferToRetail, notes) },
+                enabled = !isSubmitting && validBirds && validWeight && validTarget,
+                modifier = Modifier.testTag("bird_harvest_submit_button")
+            ) { Text("Record Harvest") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+internal fun FeedIssueDialog(
     flock: Flock,
     inventory: List<InventoryItem>,
     isSubmitting: Boolean,
@@ -794,10 +1032,21 @@ private fun FeedIssueDialog(
     onSubmit: (String, StockLocation, Double, String) -> Unit
 ) {
     val feedOptions = remember(inventory) {
-        inventory.filter { it.category == InventoryCategory.FEED.wire }.ifEmpty { inventory }
+        inventory.filter {
+            it.category == InventoryCategory.FEED.wire || it.category == InventoryCategory.CROP_PRODUCE.wire
+        }.ifEmpty { inventory }
     }
-    var selectedItem by remember { mutableStateOf(feedOptions.firstOrNull()) }
-    var location by remember { mutableStateOf(StockLocation.POULTRY) }
+    var selectedItem by remember(feedOptions) { mutableStateOf(feedOptions.firstOrNull()) }
+    var location by remember(selectedItem) {
+        val item = selectedItem
+        mutableStateOf(
+            if (item != null && item.category == InventoryCategory.CROP_PRODUCE.wire && item.cropQty > 0.0) {
+                StockLocation.CROPS
+            } else {
+                StockLocation.POULTRY
+            }
+        )
+    }
     var qty by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
 
@@ -807,32 +1056,55 @@ private fun FeedIssueDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DropdownSelector(
-                    label = "Feed Item",
+                    label = "Feed or Homegrown Crop SKU",
                     options = feedOptions,
                     selected = selectedItem,
-                    itemLabel = { "${it.name} (Poultry ${it.poultryQty} / Central ${it.centralStoreQty} ${it.unit})" },
-                    onSelected = { selectedItem = it }
+                    itemLabel = { "${it.name} (Poultry ${it.poultryQty} / Central ${it.centralStoreQty} / Crop ${it.cropQty} ${it.unit})" },
+                    onSelected = { item ->
+                        selectedItem = item
+                        if (item.category == InventoryCategory.CROP_PRODUCE.wire && item.cropQty > 0.0) {
+                            location = StockLocation.CROPS
+                        }
+                    }
                 )
                 FilterChipRow(
-                    listOf(StockLocation.POULTRY, StockLocation.CENTRAL_STORE),
+                    listOf(StockLocation.POULTRY, StockLocation.CENTRAL_STORE, StockLocation.CROPS),
                     location,
                     { it.label },
                     { location = it }
                 )
+                if (location == StockLocation.CROPS) {
+                    Surface(
+                        color = EmeraldPrimary.copy(alpha = 0.12f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.testTag("feed_internal_transfer_banner")
+                    ) {
+                        Text(
+                            "Internal Crop -> Poultry Feed transfer: updates flock feed cost from Crop Store valuation without duplicating consolidated expenses.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldPrimary,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                val avail = selectedItem?.qtyIn(location) ?: 0.0
                 OutlinedTextField(
                     value = qty, onValueChange = { qty = it },
-                    label = { Text("Quantity (${selectedItem?.unit ?: "units"})") },
+                    label = { Text("Quantity (Avail: $avail ${selectedItem?.unit ?: "units"})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.testTag("feed_qty_input")
                 )
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes") })
             }
         },
         confirmButton = {
             val q = qty.toDoubleOrNull() ?: 0.0
+            val avail = selectedItem?.qtyIn(location) ?: 0.0
             Button(
                 onClick = { selectedItem?.let { onSubmit(it.id, location, q, notes) } },
-                enabled = !isSubmitting && selectedItem != null && q > 0.0
+                enabled = !isSubmitting && selectedItem != null && q > 0.0 && q <= avail,
+                modifier = Modifier.testTag("feed_submit_button")
             ) { Text("Issue Feed") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -898,14 +1170,16 @@ private fun MortalityHealthDialog(
 private fun PlantCropDialog(
     plots: List<Plot>,
     seasons: List<FarmingSeason>,
+    produceItems: List<InventoryItem>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, Plot, FarmingSeason, String, String) -> Unit
+    onSubmit: (String, String, Plot, FarmingSeason, String, String, String?) -> Unit
 ) {
     var cropName by remember { mutableStateOf("") }
     var variety by remember { mutableStateOf("") }
     var selectedPlot by remember { mutableStateOf(plots.firstOrNull()) }
     var selectedSeason by remember { mutableStateOf(seasons.firstOrNull()) }
+    var targetProduce by remember { mutableStateOf<InventoryItem?>(null) }
     var planted by remember { mutableStateOf("Mar 2026") }
     var expected by remember { mutableStateOf("Jul 2026") }
 
@@ -918,6 +1192,15 @@ private fun PlantCropDialog(
                 OutlinedTextField(value = variety, onValueChange = { variety = it }, label = { Text("Variety") }, singleLine = true)
                 DropdownSelector("Plot", plots, selectedPlot, { "${it.name} (${it.acreage} ac • ${it.status})" }, { selectedPlot = it })
                 DropdownSelector("Farming Season", seasons, selectedSeason, { it.name }, { selectedSeason = it })
+                if (produceItems.isNotEmpty()) {
+                    DropdownSelector(
+                        label = "Target Produce SKU (optional)",
+                        options = listOf<InventoryItem?>(null) + produceItems,
+                        selected = targetProduce,
+                        itemLabel = { it?.let { "${it.name} (${it.unit})" } ?: "Assign later at harvest" },
+                        onSelected = { targetProduce = it }
+                    )
+                }
                 OutlinedTextField(value = planted, onValueChange = { planted = it }, label = { Text("Planted Date") }, singleLine = true)
                 OutlinedTextField(value = expected, onValueChange = { expected = it }, label = { Text("Expected Harvest") }, singleLine = true)
             }
@@ -926,7 +1209,7 @@ private fun PlantCropDialog(
             Button(
                 onClick = {
                     if (selectedPlot != null && selectedSeason != null) {
-                        onSubmit(cropName, variety, selectedPlot!!, selectedSeason!!, planted, expected)
+                        onSubmit(cropName, variety, selectedPlot!!, selectedSeason!!, planted, expected, targetProduce?.id)
                     }
                 },
                 enabled = !isSubmitting && cropName.isNotBlank() && selectedPlot != null && selectedSeason != null
@@ -998,19 +1281,31 @@ private fun CropInputLaborDialog(
 }
 
 @Composable
-private fun CropHarvestDialog(
+internal fun CropHarvestDialog(
     crop: CropCycle,
     produceItems: List<InventoryItem>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, Double, Double, String, Boolean, String) -> Unit
+    onSubmit: (String, Double, Double, String, Boolean, Boolean, String) -> Unit
 ) {
-    var selectedItem by remember { mutableStateOf(produceItems.firstOrNull()) }
+    var selectedItem by remember(crop.id, produceItems) {
+        mutableStateOf(
+            produceItems.firstOrNull { it.id == crop.produceInventoryItemId } ?: produceItems.firstOrNull()
+        )
+    }
     var gross by remember { mutableStateOf("") }
     var loss by remember { mutableStateOf("0") }
     var grade by remember { mutableStateOf("Grade A") }
     var releasePlot by remember { mutableStateOf(false) }
+    var autoTransferToRetail by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
+
+    val g = gross.toDoubleOrNull() ?: 0.0
+    val l = loss.toDoubleOrNull() ?: 0.0
+    val usable = (g - l).coerceAtLeast(0.0)
+    val estUnitCost = if (usable > 0.0 && crop.accumulatedCostKes > 0.0) {
+        BusinessCalculations.roundCurrency(crop.accumulatedCostKes / usable)
+    } else 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1030,15 +1325,33 @@ private fun CropHarvestDialog(
                     value = gross, onValueChange = { gross = it },
                     label = { Text("Gross Harvest Qty") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.testTag("crop_harvest_gross_input")
                 )
                 OutlinedTextField(
                     value = loss, onValueChange = { loss = it },
                     label = { Text("Damaged / Spoilage Loss Qty") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.testTag("crop_harvest_loss_input")
                 )
+                if (usable > 0.0 && selectedItem != null) {
+                    Text(
+                        "Usable Yield: ${FormatUtils.formatQty(usable, selectedItem!!.unit)} • Est. Cost ${FormatUtils.formatKes(estUnitCost)}/${selectedItem!!.unit}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldPrimary
+                    )
+                }
                 OutlinedTextField(value = grade, onValueChange = { grade = it }, label = { Text("Quality Grade") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = autoTransferToRetail,
+                        onCheckedChange = { autoTransferToRetail = it },
+                        enabled = selectedItem != null && usable > 0.0,
+                        modifier = Modifier.testTag("crop_autotransfer_checkbox")
+                    )
+                    Text("Auto-transfer usable produce to Retail Shop")
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = releasePlot, onCheckedChange = { releasePlot = it })
                     Text("Close crop cycle & release plot")
@@ -1047,11 +1360,10 @@ private fun CropHarvestDialog(
             }
         },
         confirmButton = {
-            val g = gross.toDoubleOrNull() ?: 0.0
-            val l = loss.toDoubleOrNull() ?: 0.0
             Button(
-                onClick = { selectedItem?.let { onSubmit(it.id, g, l, grade, releasePlot, notes) } },
-                enabled = !isSubmitting && selectedItem != null && g > 0.0 && l in 0.0..g
+                onClick = { selectedItem?.let { onSubmit(it.id, g, l, grade, releasePlot, autoTransferToRetail, notes) } },
+                enabled = !isSubmitting && selectedItem != null && g > 0.0 && l in 0.0..g,
+                modifier = Modifier.testTag("crop_harvest_submit_button")
             ) { Text("Save Harvest") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

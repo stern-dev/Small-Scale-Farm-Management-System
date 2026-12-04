@@ -21,6 +21,8 @@ import com.example.domain.logic.RolePolicy
 import com.example.domain.model.ApprovalRequest
 import com.example.domain.model.ApprovalStatus
 import com.example.domain.model.ApprovalType
+import com.example.domain.model.BirdType
+import com.example.domain.model.CropCycle
 import com.example.domain.model.Department
 import com.example.domain.model.Farm
 import com.example.domain.model.FarmInvite
@@ -31,11 +33,16 @@ import com.example.domain.model.InventoryItem
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.StaffRole
+import com.example.domain.model.StockLocation
 import androidx.compose.ui.test.performTextReplacement
 import com.example.ui.screens.ActiveRbacSummaryCard
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BirdHarvestDialog
+import com.example.ui.screens.CropHarvestDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.EditManagerLimitsDialog
+import com.example.ui.screens.EggCollectionDialog
+import com.example.ui.screens.FeedIssueDialog
 import com.example.ui.screens.ManagerLimitsPolicyCard
 import com.example.ui.screens.PreRegisterStaffDialog
 import com.example.ui.screens.WorkspaceSetupScreen
@@ -297,5 +304,171 @@ class ExampleRobolectricTest {
         assertEquals("john@gmail.com", invitedEmail)
         assertEquals("John Supervisor", invitedName)
         assertEquals(StaffRole.SUPERVISOR, invitedRole)
+    }
+
+    @Test
+    fun `bird harvest dialog previews allocated cost and submits auto-transfer to retail`() {
+        val flock = Flock(
+            id = "fl-broiler",
+            name = "Broilers B2",
+            birdType = BirdType.BROILERS.wire,
+            defaultProduceItemId = "meat-1",
+            initialCount = 100L,
+            currentCount = 100L,
+            acquisitionCostKes = 10_000.0,
+            totalFeedCostKes = 20_000.0
+        )
+        val meatSku = InventoryItem(
+            id = "meat-1",
+            sku = "CHKN-KG",
+            name = "Dressed Broiler",
+            category = InventoryCategory.MEAT.wire,
+            sourceDepartment = Department.POULTRY.wire,
+            unit = "kg"
+        )
+        var capturedBirds = 0L
+        var capturedWeight = 0.0
+        var capturedItemId: String? = null
+        var capturedCredit = 0.0
+        var capturedAutoTransfer = false
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                BirdHarvestDialog(
+                    flock = flock,
+                    meatItems = listOf(meatSku),
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { b, w, id, cr, autoT, _ ->
+                        capturedBirds = b
+                        capturedWeight = w
+                        capturedItemId = id
+                        capturedCredit = cr
+                        capturedAutoTransfer = autoT
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bird_harvest_count_input").performScrollTo().performTextInput("20")
+        composeRule.onNodeWithTag("bird_harvest_weight_input").performScrollTo().performTextInput("30")
+        composeRule.onNodeWithTag("bird_harvest_credit_qty_input").performScrollTo().performTextInput("30")
+        composeRule.onNodeWithTag("bird_harvest_autotransfer_checkbox").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Allocated Batch Cost: KES 6,000.00").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Stock Valuation Cost: KES 200.00 / kg").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bird_harvest_submit_button").assertIsEnabled().performClick()
+
+        assertEquals(20L, capturedBirds)
+        assertEquals(30.0, capturedWeight, 0.01)
+        assertEquals("meat-1", capturedItemId)
+        assertEquals(30.0, capturedCredit, 0.01)
+        assertTrue(capturedAutoTransfer)
+    }
+
+    @Test
+    fun `egg collection and crop harvest dialogs support auto-transfer toggle`() {
+        val flock = Flock(id = "f-lay", name = "Layers 1", defaultProduceItemId = "egg-1", initialCount = 100L, currentCount = 100L)
+        val eggSku = InventoryItem(id = "egg-1", name = "Layer Eggs", category = InventoryCategory.EGGS.wire, unit = "trays")
+        var eggAuto = false
+        var eggCollected = 0L
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                EggCollectionDialog(
+                    flock = flock,
+                    eggItems = listOf(eggSku),
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { col, _, _, _, autoT, _ ->
+                        eggCollected = col
+                        eggAuto = autoT
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("egg_collected_input").performScrollTo().performTextInput("300")
+        composeRule.onNodeWithTag("egg_credit_qty_input").performScrollTo().performTextInput("10")
+        composeRule.onNodeWithTag("egg_autotransfer_checkbox").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("egg_submit_button").assertIsEnabled().performClick()
+        assertEquals(300L, eggCollected)
+        assertTrue(eggAuto)
+    }
+
+    @Test
+    fun `crop harvest dialog pre-links produce sku and submits auto-transfer`() {
+        val crop = CropCycle(
+            id = "c-maize",
+            cropName = "Maize Grain",
+            plotName = "Block A",
+            produceInventoryItemId = "crp-1",
+            accumulatedCostKes = 8_000.0
+        )
+        val maizeSku = InventoryItem(id = "crp-1", name = "Dry Maize", category = InventoryCategory.CROP_PRODUCE.wire, unit = "kg")
+        var capturedGross = 0.0
+        var capturedAuto = false
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                CropHarvestDialog(
+                    crop = crop,
+                    produceItems = listOf(maizeSku),
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { _, g, _, _, _, autoT, _ ->
+                        capturedGross = g
+                        capturedAuto = autoT
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_harvest_gross_input").performScrollTo().performTextInput("200")
+        composeRule.onNodeWithTag("crop_autotransfer_checkbox").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_harvest_submit_button").assertIsEnabled().performClick()
+        assertEquals(200.0, capturedGross, 0.01)
+        assertTrue(capturedAuto)
+    }
+
+    @Test
+    fun `feed issue dialog allows internal crop store transfer with clear banner`() {
+        val flock = Flock(id = "f-k1", name = "Kienyeji 1", initialCount = 120L, currentCount = 120L)
+        val cropFeed = InventoryItem(
+            id = "crp-maize",
+            name = "Homegrown Maize",
+            category = InventoryCategory.CROP_PRODUCE.wire,
+            sourceDepartment = Department.CROPS.wire,
+            unit = "kg",
+            cropQty = 80.0,
+            totalQty = 80.0,
+            avgUnitCostKes = 42.0
+        )
+        var capturedLoc = StockLocation.CENTRAL_STORE
+        var capturedQty = 0.0
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                FeedIssueDialog(
+                    flock = flock,
+                    inventory = listOf(cropFeed),
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { _, loc, qty, _ ->
+                        capturedLoc = loc
+                        capturedQty = qty
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("feed_internal_transfer_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("feed_qty_input").performScrollTo().performTextInput("25")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("feed_submit_button").assertIsEnabled().performClick()
+        assertEquals(StockLocation.CROPS, capturedLoc)
+        assertEquals(25.0, capturedQty, 0.01)
     }
 }

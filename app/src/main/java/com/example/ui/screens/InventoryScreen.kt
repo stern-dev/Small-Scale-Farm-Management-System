@@ -53,6 +53,7 @@ import com.example.domain.model.FarmMember
 import com.example.domain.model.InventoryCategory
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.StockLocation
+import com.example.domain.model.TransferReason
 import com.example.ui.components.DropdownSelector
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FilterChipRow
@@ -204,6 +205,20 @@ private fun StockLevelsTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val originDetails = buildString {
+                                    append("Origin: ")
+                                    append(item.originDepartment().label)
+                                    item.originLabel?.takeIf { it.isNotBlank() }?.let {
+                                        append(" (")
+                                        append(it)
+                                        append(")")
+                                    }
+                                }
+                                Text(
+                                    originDetails,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CobaltAccent
+                                )
                             }
                             if (isLow) {
                                 StatusPill("LOW STOCK", CrimsonError)
@@ -262,8 +277,12 @@ private fun StockLevelsTab(
         NewInventoryItemDialog(
             isSubmitting = isSubmitting,
             onDismiss = { showNewItem = false },
-            onSubmit = { sku, name, cat, unit, loc, qty, cost, price, reorder ->
-                viewModel.createInventoryItem(farm, member, sku, name, cat, unit, loc, qty, cost, price, reorder)
+            onSubmit = { sku, name, cat, unit, loc, qty, cost, price, reorder, sourceDept, originLabel ->
+                viewModel.createInventoryItem(
+                    farm, member, sku, name, cat, unit, loc, qty, cost, price, reorder,
+                    sourceDepartment = sourceDept,
+                    originLabel = originLabel
+                )
                 showNewItem = false
             }
         )
@@ -333,15 +352,23 @@ private fun TransfersHistoryTab(snapshot: FarmOperationalSnapshot) {
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(t.itemName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        val reason = TransferReason.fromWire(t.transferReason)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(t.itemName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             StatusPill("Qty ${t.quantity}", CobaltAccent)
                         }
-                        Text(
-                            "${StockLocation.fromWire(t.sourceDepartment).label} -> ${StockLocation.fromWire(t.destinationDepartment).label}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = EmeraldPrimary
-                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${StockLocation.fromWire(t.sourceDepartment).label} -> ${StockLocation.fromWire(t.destinationDepartment).label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatusPill(
+                                reason.label,
+                                if (reason == TransferReason.CROP_TO_POULTRY_FEED) AmberWarning else EmeraldPrimary
+                            )
+                        }
                         if (t.notes.isNotBlank()) {
                             Text(t.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -405,11 +432,13 @@ private fun MovementsLedgerTab(snapshot: FarmOperationalSnapshot) {
 private fun NewInventoryItemDialog(
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, InventoryCategory, String, StockLocation, Double, Double, Double, Double) -> Unit
+    onSubmit: (String, String, InventoryCategory, String, StockLocation, Double, Double, Double, Double, Department, String?) -> Unit
 ) {
     var sku by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(InventoryCategory.EGGS) }
+    var sourceDept by remember { mutableStateOf(InventoryCategory.EGGS.defaultSourceDepartment()) }
+    var originLabel by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf("trays") }
     var location by remember { mutableStateOf(StockLocation.CENTRAL_STORE) }
     var initialQty by remember { mutableStateOf("0") }
@@ -424,7 +453,18 @@ private fun NewInventoryItemDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU Code (e.g. EGG-TR-01)") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product / Supply Name") }, singleLine = true)
-                DropdownSelector("Category", InventoryCategory.entries, category, { it.label }, { category = it })
+                DropdownSelector(
+                    label = "Category",
+                    options = InventoryCategory.entries,
+                    selected = category,
+                    itemLabel = { it.label },
+                    onSelected = {
+                        category = it
+                        sourceDept = it.defaultSourceDepartment()
+                    }
+                )
+                DropdownSelector("Source Department", Department.entries, sourceDept, { it.label }, { sourceDept = it })
+                OutlinedTextField(value = originLabel, onValueChange = { originLabel = it }, label = { Text("Origin Label / Batch (optional)") }, singleLine = true)
                 OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit (trays, kg, pcs, bags)") }, singleLine = true)
                 DropdownSelector("Initial Stock Location", StockLocation.entries, location, { it.label }, { location = it })
                 OutlinedTextField(
@@ -461,7 +501,9 @@ private fun NewInventoryItemDialog(
                         initialQty.toDoubleOrNull() ?: 0.0,
                         unitCost.toDoubleOrNull() ?: 0.0,
                         retailPrice.toDoubleOrNull() ?: 0.0,
-                        reorder.toDoubleOrNull() ?: 5.0
+                        reorder.toDoubleOrNull() ?: 5.0,
+                        sourceDept,
+                        originLabel.trim().takeIf { it.isNotEmpty() }
                     )
                 },
                 enabled = !isSubmitting && sku.isNotBlank() && name.isNotBlank() && unit.isNotBlank()

@@ -138,6 +138,8 @@ class CommerceFinanceRepository(private val db: FirebaseFirestore) {
                             "itemId" to item.id,
                             "itemName" to item.name,
                             "unit" to item.unit,
+                            "sourceDepartment" to item.sourceDepartment,
+                            "itemCategory" to item.category,
                             "quantity" to line.quantity,
                             "unitPriceKes" to item.retailPriceKes,
                             "unitCostKes" to item.avgUnitCostKes,
