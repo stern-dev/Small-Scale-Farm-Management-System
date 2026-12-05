@@ -12,9 +12,11 @@ const OWNER_UID = "owner_uid_1";
 const MANAGER_UID = "manager_uid_2";
 const CASHIER_UID = "cashier_uid_3";
 const SUPERVISOR_UID = "supervisor_uid_4";
+const ACCOUNTANT_UID = "accountant_uid_6";
 const OUTSIDER_UID = "outsider_uid_5";
 const FARM_ID = "farm_mamafarm_1";
 const OTHER_FARM_ID = "farm_other_2";
+const ALL_MEMBERS = [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID, ACCOUNTANT_UID];
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -34,7 +36,7 @@ function authCtx(uid, email, emailVerified = true) {
 
 async function seedFarmWithRoles() {
   const ts = pastDate(20000);
-  const allMembers = [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID];
+  const allMembers = ALL_MEMBERS;
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("farms").doc(FARM_ID).set({
@@ -51,6 +53,7 @@ async function seedFarmWithRoles() {
       { uid: MANAGER_UID, email: "manager@mamafarm.ke", name: "Peter Kamau", role: "manager" },
       { uid: CASHIER_UID, email: "cashier@mamafarm.ke", name: "Grace Achieng", role: "cashier" },
       { uid: SUPERVISOR_UID, email: "sup@mamafarm.ke", name: "John Kiprop", role: "supervisor" },
+      { uid: ACCOUNTANT_UID, email: "acct@mamafarm.ke", name: "Faith Njeri", role: "accountant" },
     ];
     for (const m of members) {
       await db.collection("farms").doc(FARM_ID).collection("members").doc(m.uid).set({
@@ -549,7 +552,7 @@ test("RBAC enforcement across POS, Poultry, Purchases, Approvals, and Audit Logs
       .where("memberUids", "array-contains", OUTSIDER_UID)
       .get()
   );
-  const emptyCrossFarmSnap = await assertSucceeds(
+  await assertFails(
     ownerDb
       .collection("farms")
       .doc(OTHER_FARM_ID)
@@ -557,9 +560,6 @@ test("RBAC enforcement across POS, Poultry, Purchases, Approvals, and Audit Logs
       .where("memberUids", "array-contains", OWNER_UID)
       .get()
   );
-  if (emptyCrossFarmSnap.size !== 0) {
-    throw new Error("Cross-farm query leaked unauthorized documents");
-  }
   await assertFails(
     outsiderDb
       .collection("farms")
@@ -626,13 +626,29 @@ test("Dynamic per-farm Manager limits, invitedName pre-registration, and deactiv
     })
   );
 
-  // Owner deactivates Cashier -> Cashier is immediately locked out of single reads & writes
+  // Owner deactivates Cashier -> Cashier is immediately locked out of single reads, list queries, & writes
   await assertSucceeds(
     ownerDb.collection("farms").doc(FARM_ID).collection("members").doc(CASHIER_UID).update({
       role: "cashier",
       active: false,
       updatedAt: pastDate(600),
     })
+  );
+  await assertFails(
+    cashierDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("sales")
+      .where("memberUids", "array-contains", CASHIER_UID)
+      .get()
+  );
+  await assertFails(
+    cashierDb
+      .collection("farms")
+      .doc(FARM_ID)
+      .collection("inventoryItems")
+      .where("memberUids", "array-contains", CASHIER_UID)
+      .get()
   );
   await assertFails(
     cashierDb.collection("farms").doc(FARM_ID).collection("customers").doc("cust_x").set({
@@ -642,7 +658,7 @@ test("Dynamic per-farm Manager limits, invitedName pre-registration, and deactiv
       customerType: "retail",
       creditLimitKes: 0,
       balanceDueKes: 0,
-      memberUids: [OWNER_UID, MANAGER_UID, CASHIER_UID, SUPERVISOR_UID],
+      memberUids: ALL_MEMBERS,
       createdByUid: CASHIER_UID,
       createdAt: ts,
       updatedAt: ts,
@@ -916,5 +932,414 @@ test("Cross-department Poultry, Crop, Shared Inventory, Transfers, and Retail pr
     })
   );
 });
+
+test("Strict RBAC read/list/write isolation across Poultry, Crop, Retail, Discounts, Ledger, and Audit", async () => {
+  await seedFarmWithRoles();
+  const ts = pastDate();
+  const allMembers = ALL_MEMBERS;
+  const ownerDb = authCtx(OWNER_UID, "owner@mamafarm.ke").firestore();
+  const managerDb = authCtx(MANAGER_UID, "manager@mamafarm.ke").firestore();
+  const supervisorDb = authCtx(SUPERVISOR_UID, "sup@mamafarm.ke").firestore();
+  const cashierDb = authCtx(CASHIER_UID, "cashier@mamafarm.ke").firestore();
+  const accountantDb = authCtx(ACCOUNTANT_UID, "acct@mamafarm.ke").firestore();
+
+  // Seed representative Poultry, Crop, Retail, Supplier, Purchase, Ledger, and Audit docs
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("flocks").doc("f_rbac_1").set({
+      farmId: FARM_ID,
+      name: "Layers RBAC",
+      birdType: "layers",
+      houseName: "House A",
+      initialCount: 100,
+      currentCount: 100,
+      totalMortality: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 0,
+      acquisitionCostKes: 20000,
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("plots").doc("plot_rbac_1").set({
+      farmId: FARM_ID,
+      name: "Plot North",
+      acreage: 2.5,
+      soilType: "Loam",
+      irrigationSource: "Drip",
+      status: "planted",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("seasons").doc("season_rbac_1").set({
+      farmId: FARM_ID,
+      name: "Long Rains",
+      startDateLabel: "Mar 2026",
+      endDateLabel: "Jul 2026",
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("crops").doc("crop_rbac_1").set({
+      farmId: FARM_ID,
+      cropName: "Maize",
+      variety: "H614",
+      plotId: "plot_rbac_1",
+      plotName: "Plot North",
+      seasonId: "season_rbac_1",
+      seasonName: "Long Rains",
+      plantedDateLabel: "2026-03-10",
+      expectedHarvestLabel: "2026-07-15",
+      accumulatedCostKes: 5000,
+      harvestedGrossQty: 0,
+      harvestedLossQty: 0,
+      usableYieldQty: 0,
+      status: "planted",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 1. POULTRY & CROP READ/WRITE ISOLATION
+  // Accountant has READ-ONLY access to Poultry & Crop collections
+  await assertSucceeds(accountantDb.collection("farms").doc(FARM_ID).collection("flocks").doc("f_rbac_1").get());
+  await assertSucceeds(
+    accountantDb.collection("farms").doc(FARM_ID).collection("flocks").where("memberUids", "array-contains", ACCOUNTANT_UID).get()
+  );
+  await assertSucceeds(accountantDb.collection("farms").doc(FARM_ID).collection("crops").doc("crop_rbac_1").get());
+  await assertSucceeds(
+    accountantDb.collection("farms").doc(FARM_ID).collection("plots").where("memberUids", "array-contains", ACCOUNTANT_UID).get()
+  );
+  await assertFails(
+    accountantDb.collection("farms").doc(FARM_ID).collection("flocks").doc("f_rbac_2").set({
+      farmId: FARM_ID,
+      name: "Blocked",
+      birdType: "layers",
+      houseName: "H2",
+      initialCount: 10,
+      currentCount: 10,
+      totalMortality: 0,
+      totalEggsUsable: 0,
+      totalEggsRejected: 0,
+      totalFeedCostKes: 0,
+      acquisitionCostKes: 1000,
+      status: "active",
+      memberUids: allMembers,
+      createdByUid: ACCOUNTANT_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    accountantDb.collection("farms").doc(FARM_ID).collection("plots").doc("plot_rbac_1").update({
+      acreage: 4.0,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Cashier has ZERO read, list, or write access to Poultry and Crop collections
+  await assertFails(cashierDb.collection("farms").doc(FARM_ID).collection("flocks").doc("f_rbac_1").get());
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("flocks").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("poultryLogs").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(cashierDb.collection("farms").doc(FARM_ID).collection("crops").doc("crop_rbac_1").get());
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("crops").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("plots").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("seasons").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("cropActivities").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+
+  // 2. RETAIL & DISCOUNT CEILINGS
+  // Owner configures dynamic Manager POS discount limit to 30%
+  await assertSucceeds(
+    ownerDb.collection("farms").doc(FARM_ID).update({
+      managerMaxDiscountPercent: 30,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Cashier discount within 5% succeeds (42 KES on 840 KES = 5.0%); 10% (84 KES) fails!
+  await assertSucceeds(
+    cashierDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_cashier_ok").set({
+      farmId: FARM_ID,
+      receiptNumber: "MF-C1",
+      customerName: "Walk-in",
+      subtotalKes: 840,
+      discountKes: 42,
+      totalKes: 798,
+      cogsKes: 560,
+      paymentMethod: "cash",
+      itemCount: 1,
+      itemsSummary: "Eggs x2",
+      cashierUid: CASHIER_UID,
+      cashierName: "Grace Achieng",
+      voided: false,
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_cashier_over").set({
+      farmId: FARM_ID,
+      receiptNumber: "MF-C2",
+      customerName: "Walk-in",
+      subtotalKes: 840,
+      discountKes: 84,
+      totalKes: 756,
+      cogsKes: 560,
+      paymentMethod: "cash",
+      itemCount: 1,
+      itemsSummary: "Eggs x2",
+      cashierUid: CASHIER_UID,
+      cashierName: "Grace Achieng",
+      voided: false,
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Manager discount within dynamic 30% succeeds (300 KES on 1000); 40% (400 KES) fails!
+  await assertSucceeds(
+    managerDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_mgr_ok").set({
+      farmId: FARM_ID,
+      receiptNumber: "MF-M1",
+      customerName: "Wholesale",
+      subtotalKes: 1000,
+      discountKes: 300,
+      totalKes: 700,
+      cogsKes: 500,
+      paymentMethod: "mpesa",
+      itemCount: 1,
+      itemsSummary: "Produce x5",
+      cashierUid: MANAGER_UID,
+      cashierName: "Peter Kamau",
+      voided: false,
+      memberUids: allMembers,
+      createdByUid: MANAGER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    managerDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_mgr_over").set({
+      farmId: FARM_ID,
+      receiptNumber: "MF-M2",
+      customerName: "Wholesale",
+      subtotalKes: 1000,
+      discountKes: 400,
+      totalKes: 600,
+      cogsKes: 500,
+      paymentMethod: "cash",
+      itemCount: 1,
+      itemsSummary: "Produce x5",
+      cashierUid: MANAGER_UID,
+      cashierName: "Peter Kamau",
+      voided: false,
+      memberUids: allMembers,
+      createdByUid: MANAGER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Supervisor is completely blocked from Retail sales & customers (get, list, create)
+  await assertFails(supervisorDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_cashier_ok").get());
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("sales").where("memberUids", "array-contains", SUPERVISOR_UID).get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("customers").where("memberUids", "array-contains", SUPERVISOR_UID).get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("customers").doc("cust_sup_fail").set({
+      farmId: FARM_ID,
+      name: "Blocked",
+      phone: "0700000001",
+      customerType: "retail",
+      creditLimitKes: 0,
+      balanceDueKes: 0,
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Accountant is READ-ONLY on Retail sales (can read/list, cannot create or void)
+  await assertSucceeds(accountantDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_cashier_ok").get());
+  await assertSucceeds(
+    accountantDb.collection("farms").doc(FARM_ID).collection("sales").where("memberUids", "array-contains", ACCOUNTANT_UID).get()
+  );
+  await assertFails(
+    accountantDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_acct_fail").set({
+      farmId: FARM_ID,
+      receiptNumber: "MF-A1",
+      customerName: "Walk-in",
+      subtotalKes: 100,
+      discountKes: 0,
+      totalKes: 100,
+      cogsKes: 50,
+      paymentMethod: "cash",
+      itemCount: 1,
+      itemsSummary: "Eggs x1",
+      cashierUid: ACCOUNTANT_UID,
+      cashierName: "Faith Njeri",
+      voided: false,
+      memberUids: allMembers,
+      createdByUid: ACCOUNTANT_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    accountantDb.collection("farms").doc(FARM_ID).collection("sales").doc("sale_cashier_ok").update({
+      voided: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 3. LEDGER, STOCK MOVEMENTS, PURCHASES, AND AUDIT ISOLATION
+  // Cashier & Supervisor cannot list ledgerEntries, auditLogs, or purchases
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").where("memberUids", "array-contains", SUPERVISOR_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("auditLogs").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("auditLogs").where("memberUids", "array-contains", SUPERVISOR_UID).get()
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("purchases").where("memberUids", "array-contains", CASHIER_UID).get()
+  );
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("purchases").where("memberUids", "array-contains", SUPERVISOR_UID).get()
+  );
+
+  // Accountant CAN read ledgerEntries & auditLogs
+  await assertSucceeds(
+    accountantDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").where("memberUids", "array-contains", ACCOUNTANT_UID).get()
+  );
+  await assertSucceeds(
+    accountantDb.collection("farms").doc(FARM_ID).collection("auditLogs").where("memberUids", "array-contains", ACCOUNTANT_UID).get()
+  );
+
+  // Cashier cannot create 'expense' ledger entries or non-sale stockMovements
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").doc("led_cashier_exp").set({
+      farmId: FARM_ID,
+      entryType: "expense",
+      department: "retail_shop",
+      category: "Misc",
+      amountKes: 500,
+      channel: "cash",
+      description: "Unauthorized expense",
+      referenceId: "ref_1",
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    cashierDb.collection("farms").doc(FARM_ID).collection("stockMovements").doc("mv_cashier_adj").set({
+      farmId: FARM_ID,
+      itemId: "item_1",
+      itemName: "Eggs",
+      movementType: "adjustment",
+      department: "retail_shop",
+      quantityDelta: 50,
+      unitCostKes: 200,
+      referenceId: "ref_1",
+      notes: "Unauthorized stock boost",
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    cashierDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").doc("led_cashier_inc").set({
+      farmId: FARM_ID,
+      entryType: "income",
+      department: "retail_shop",
+      category: "Retail Sales",
+      amountKes: 798,
+      channel: "cash",
+      description: "POS Receipt MF-C1",
+      referenceId: "sale_cashier_ok",
+      memberUids: allMembers,
+      createdByUid: CASHIER_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Supervisor cannot create 'retail_shop' or 'income' ledger entries, but can post crop expense
+  await assertFails(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").doc("led_sup_retail").set({
+      farmId: FARM_ID,
+      entryType: "income",
+      department: "retail_shop",
+      category: "Retail Sales",
+      amountKes: 500,
+      channel: "cash",
+      description: "Unauthorized income",
+      referenceId: "ref_2",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    supervisorDb.collection("farms").doc(FARM_ID).collection("ledgerEntries").doc("led_sup_crop").set({
+      farmId: FARM_ID,
+      entryType: "expense",
+      department: "crops",
+      category: "Crop Field Labor",
+      amountKes: 1500,
+      channel: "mpesa",
+      description: "Weeding Plot North",
+      referenceId: "crop_rbac_1",
+      memberUids: allMembers,
+      createdByUid: SUPERVISOR_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
 
 

@@ -72,6 +72,42 @@ service cloud.firestore {
       return hasRole(farmId, ['owner']);
     }
 
+    function farmDocData(farmId) {
+      return get(/databases/$(database)/documents/farms/$(farmId)).data;
+    }
+
+    function managerMaxDiscountPct(farmId) {
+      return ('managerMaxDiscountPercent' in farmDocData(farmId))
+        ? farmDocData(farmId).managerMaxDiscountPercent
+        : 25.0;
+    }
+
+    function isValidDiscountForRole(farmId, subtotal, discount) {
+      return discount >= 0 && discount <= subtotal && (
+        isFarmOwner(farmId) ||
+        (hasRole(farmId, ['manager']) && discount <= (subtotal * managerMaxDiscountPct(farmId) / 100.0 + 0.01)) ||
+        (hasRole(farmId, ['cashier']) && discount <= (subtotal * 0.05 + 0.01))
+      );
+    }
+
+    function canCreateStockMovementForRole(farmId, data) {
+      return hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) ||
+             (hasRole(farmId, ['cashier']) &&
+              data.movementType == 'retail_sale' &&
+              data.department == 'retail_shop' &&
+              data.quantityDelta < 0);
+    }
+
+    function canCreateLedgerEntryForRole(farmId, data) {
+      return hasRole(farmId, ['owner', 'manager', 'accountant']) ||
+             (hasRole(farmId, ['cashier']) &&
+              data.department == 'retail_shop' &&
+              data.entryType in ['income', 'cogs', 'receivable_payment']) ||
+             (hasRole(farmId, ['supervisor']) &&
+              data.department in ['poultry', 'crops'] &&
+              data.entryType == 'expense');
+    }
+
     // 3. Entity Validators
     function isValidUserProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -567,8 +603,8 @@ service cloud.firestore {
 
       // Poultry Flocks
       match /flocks/{flockId} {
-        allow get: if isValidId(flockId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(flockId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(flockId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -588,8 +624,8 @@ service cloud.firestore {
 
       // Poultry Logs
       match /poultryLogs/{logId} {
-        allow get: if isValidId(logId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(logId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(logId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -609,8 +645,8 @@ service cloud.firestore {
 
       // Land & Plots
       match /plots/{plotId} {
-        allow get: if isValidId(plotId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(plotId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(plotId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -630,8 +666,8 @@ service cloud.firestore {
 
       // Farming Seasons
       match /seasons/{seasonId} {
-        allow get: if isValidId(seasonId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(seasonId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(seasonId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -651,8 +687,8 @@ service cloud.firestore {
 
       // Crop Cycles
       match /crops/{cropId} {
-        allow get: if isValidId(cropId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(cropId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(cropId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -674,8 +710,8 @@ service cloud.firestore {
 
       // Crop Activities
       match /cropActivities/{activityId} {
-        allow get: if isValidId(activityId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isValidId(activityId) && hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(activityId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -696,7 +732,7 @@ service cloud.firestore {
       // Shared Inventory Items
       match /inventoryItems/{itemId} {
         allow get: if isValidId(itemId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if isActiveMember(farmId) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(itemId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -718,13 +754,14 @@ service cloud.firestore {
       // Stock Movements (Append-only operational ledger, except admin memberUids sync)
       match /stockMovements/{movementId} {
         allow get: if isValidId(movementId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if isActiveMember(farmId) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(movementId) &&
                          isActiveMember(farmId) &&
                          incoming().createdByUid == request.auth.uid &&
                          incoming().keys().hasAll(['farmId', 'itemId', 'itemName', 'movementType', 'department', 'quantityDelta', 'unitCostKes', 'referenceId', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['farmId', 'itemId', 'itemName', 'movementType', 'department', 'quantityDelta', 'unitCostKes', 'referenceId', 'notes', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         isValidStockMovement(incoming(), farmId);
+                         isValidStockMovement(incoming(), farmId) &&
+                         canCreateStockMovementForRole(farmId, incoming());
         allow update: if isValidId(movementId) &&
                          isValidStockMovement(incoming(), farmId) &&
                          incoming().farmId == existing().farmId &&
@@ -738,7 +775,7 @@ service cloud.firestore {
       // Interdepartmental Stock Transfers
       match /stockTransfers/{transferId} {
         allow get: if isValidId(transferId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if isActiveMember(farmId) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(transferId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -759,7 +796,7 @@ service cloud.firestore {
       // Customers
       match /customers/{customerId} {
         allow get: if isValidId(customerId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(customerId) &&
                          hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -780,7 +817,7 @@ service cloud.firestore {
       // Suppliers
       match /suppliers/{supplierId} {
         allow get: if isValidId(supplierId) && hasRole(farmId, ['owner', 'manager', 'accountant', 'supervisor']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'accountant', 'supervisor']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(supplierId) &&
                          hasRole(farmId, ['owner', 'manager', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -801,14 +838,15 @@ service cloud.firestore {
       // Retail POS Sales & Subcollection Line Items
       match /sales/{saleId} {
         allow get: if isValidId(saleId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(saleId) &&
                          hasRole(farmId, ['owner', 'manager', 'cashier']) &&
                          incoming().createdByUid == request.auth.uid &&
                          incoming().cashierUid == request.auth.uid &&
                          incoming().keys().hasAll(['farmId', 'receiptNumber', 'customerName', 'subtotalKes', 'discountKes', 'totalKes', 'cogsKes', 'paymentMethod', 'itemCount', 'itemsSummary', 'cashierUid', 'cashierName', 'voided', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['farmId', 'receiptNumber', 'customerId', 'customerName', 'subtotalKes', 'discountKes', 'totalKes', 'cogsKes', 'paymentMethod', 'mpesaCode', 'itemCount', 'itemsSummary', 'cashierUid', 'cashierName', 'voided', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         isValidSale(incoming(), farmId);
+                         isValidSale(incoming(), farmId) &&
+                         isValidDiscountForRole(farmId, incoming().subtotalKes, incoming().discountKes);
         allow update: if isValidId(saleId) &&
                          isValidSale(incoming(), farmId) &&
                          incoming().farmId == existing().farmId &&
@@ -821,7 +859,7 @@ service cloud.firestore {
 
         match /items/{lineId} {
           allow get: if isValidId(lineId) && hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']);
-          allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+          allow list: if hasRole(farmId, ['owner', 'manager', 'cashier', 'accountant']) && (request.auth.uid in resource.data.memberUids);
           allow create: if isValidId(lineId) &&
                            hasRole(farmId, ['owner', 'manager', 'cashier']) &&
                            incoming().createdByUid == request.auth.uid &&
@@ -843,7 +881,7 @@ service cloud.firestore {
       // Farm Supply Purchases
       match /purchases/{purchaseId} {
         allow get: if isValidId(purchaseId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(purchaseId) &&
                          hasRole(farmId, ['owner', 'manager', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -866,13 +904,14 @@ service cloud.firestore {
       // Accounting Ledger Entries (Append-only financial records)
       match /ledgerEntries/{entryId} {
         allow get: if isValidId(entryId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(entryId) &&
                          hasRole(farmId, ['owner', 'manager', 'supervisor', 'cashier', 'accountant']) &&
                          incoming().createdByUid == request.auth.uid &&
                          incoming().keys().hasAll(['farmId', 'entryType', 'department', 'category', 'amountKes', 'channel', 'description', 'referenceId', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['farmId', 'entryType', 'department', 'category', 'amountKes', 'channel', 'mpesaCode', 'description', 'referenceId', 'memberUids', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                         isValidLedgerEntry(incoming(), farmId);
+                         isValidLedgerEntry(incoming(), farmId) &&
+                         canCreateLedgerEntryForRole(farmId, incoming());
         allow update: if isValidId(entryId) &&
                          isValidLedgerEntry(incoming(), farmId) &&
                          incoming().farmId == existing().farmId &&
@@ -886,7 +925,7 @@ service cloud.firestore {
       // Approval Workflows (Terminal State Locked once approved/rejected)
       match /approvals/{approvalId} {
         allow get: if isValidId(approvalId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if isActiveMember(farmId) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(approvalId) &&
                          isActiveMember(farmId) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -916,7 +955,7 @@ service cloud.firestore {
       // Tasks & Schedule
       match /tasks/{taskId} {
         allow get: if isValidId(taskId) && isActiveMember(farmId);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if isActiveMember(farmId) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(taskId) &&
                          isActiveMember(farmId) &&
                          incoming().createdByUid == request.auth.uid &&
@@ -937,7 +976,7 @@ service cloud.firestore {
       // Audit Logs (Strict Append-Only; only admin memberUids sync allowed for workspace access)
       match /auditLogs/{logId} {
         allow get: if isValidId(logId) && hasRole(farmId, ['owner', 'manager', 'accountant']);
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow list: if hasRole(farmId, ['owner', 'manager', 'accountant']) && (request.auth.uid in resource.data.memberUids);
         allow create: if isValidId(logId) &&
                          isActiveMember(farmId) &&
                          incoming().actorUid == request.auth.uid &&

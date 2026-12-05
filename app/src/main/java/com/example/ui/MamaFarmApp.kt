@@ -208,12 +208,12 @@ fun MamaFarmRootApp() {
                         )
                     }
                 } else {
-                    key(user.uid, activeFarm.id) {
+                    key(user.uid, activeFarm.id, currentMember.role) {
                         val snapshotRepo = remember(db) { FarmSnapshotRepository(db) }
                         val productionRepo = remember(db) { ProductionRepository(db) }
                         val commerceRepo = remember(db) { CommerceFinanceRepository(db) }
                         val farmDataVm: FarmDataViewModel = viewModel(
-                            key = "farm_${user.uid}_${activeFarm.id}",
+                            key = "farm_${user.uid}_${activeFarm.id}_${currentMember.role}",
                             factory = viewModelFactory {
                                 initializer {
                                     FarmDataViewModel(
@@ -221,7 +221,8 @@ fun MamaFarmRootApp() {
                                         productionRepo = productionRepo,
                                         commerceRepo = commerceRepo,
                                         farmId = activeFarm.id,
-                                        currentUserId = user.uid
+                                        currentUserId = user.uid,
+                                        staffRole = currentMember.staffRole()
                                     )
                                 }
                             }

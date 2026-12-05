@@ -19,11 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -748,10 +748,21 @@ private fun SalesHistoryTab(
 ) {
     var pendingVoid by remember { mutableStateOf<Sale?>(null) }
 
+    if (!capabilities.canOperatePos && !capabilities.canViewFinancials) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            EmptyStateCard(
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                title = "Sales History Restricted",
+                description = "Retail sales receipts and customer checkout history are restricted to Shop Cashiers, Accountants, Managers, and Owners."
+            )
+        }
+        return
+    }
+
     if (sales.isEmpty()) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             EmptyStateCard(
-                icon = Icons.Default.ReceiptLong,
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
                 title = "No Retail Sales Recorded",
                 description = "Completed POS receipts, M-Pesa references, COGS, and credit invoices will appear here."
             )
@@ -818,7 +829,7 @@ private fun SalesHistoryTab(
                                     onClick = { onViewReceipt(sale) },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Receipt")
                                 }

@@ -10,6 +10,7 @@ import com.example.domain.logic.BusinessCalculations
 import com.example.domain.logic.CartLine
 import com.example.domain.logic.CartSummary
 import com.example.domain.logic.ConsolidatedPnl
+import com.example.domain.logic.RolePolicy
 import com.example.domain.logic.WalletBalances
 import com.example.domain.model.ApprovalRequest
 import com.example.domain.model.ApprovalStatus
@@ -34,6 +35,7 @@ import com.example.domain.model.PoultryLog
 import com.example.domain.model.Purchase
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleLineItem
+import com.example.domain.model.StaffRole
 import com.example.domain.model.StockLocation
 import com.example.domain.model.StockMovement
 import com.example.domain.model.StockTransfer
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -86,8 +89,16 @@ class FarmDataViewModel(
     private val productionRepo: ProductionRepository,
     private val commerceRepo: CommerceFinanceRepository,
     private val farmId: String,
-    private val currentUserId: String
+    private val currentUserId: String,
+    staffRole: StaffRole = StaffRole.OWNER
 ) : ViewModel() {
+
+    private val roleCaps = RolePolicy.capabilitiesFor(staffRole)
+    private val canReadProduction = roleCaps.canManagePoultry || roleCaps.canManageCropsAndPlots || roleCaps.canViewFinancials
+    private val canReadSales = roleCaps.canOperatePos || roleCaps.canViewFinancials
+    private val canReadCustomers = roleCaps.canManageCustomers
+    private val canReadSuppliers = roleCaps.canManageSuppliers || roleCaps.canManagePoultry || roleCaps.canManageCropsAndPlots
+    private val canReadFinanceAndAudit = roleCaps.canViewFinancials
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
@@ -103,17 +114,17 @@ class FarmDataViewModel(
     val selectedSaleReceipt: StateFlow<Pair<Sale, List<SaleLineItem>>?> = _selectedSaleReceipt.asStateFlow()
 
     private val productionStream = combine(
-        snapshotRepo.observeFlocks(farmId, currentUserId),
-        snapshotRepo.observePoultryLogs(farmId, currentUserId),
-        snapshotRepo.observePlots(farmId, currentUserId),
-        snapshotRepo.observeSeasons(farmId, currentUserId),
-        snapshotRepo.observeCrops(farmId, currentUserId)
+        if (canReadProduction) snapshotRepo.observeFlocks(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadProduction) snapshotRepo.observePoultryLogs(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadProduction) snapshotRepo.observePlots(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadProduction) snapshotRepo.observeSeasons(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadProduction) snapshotRepo.observeCrops(farmId, currentUserId) else flowOf(emptyList())
     ) { flocks, logs, plots, seasons, crops ->
         ProductionSlice(flocks, logs, plots, seasons, crops)
     }
 
     private val inventoryStream = combine(
-        snapshotRepo.observeCropActivities(farmId, currentUserId),
+        if (canReadProduction) snapshotRepo.observeCropActivities(farmId, currentUserId) else flowOf(emptyList()),
         snapshotRepo.observeInventory(farmId, currentUserId),
         snapshotRepo.observeStockMovements(farmId, currentUserId),
         snapshotRepo.observeStockTransfers(farmId, currentUserId)
@@ -122,19 +133,19 @@ class FarmDataViewModel(
     }
 
     private val commerceStream = combine(
-        snapshotRepo.observeCustomers(farmId, currentUserId),
-        snapshotRepo.observeSuppliers(farmId, currentUserId),
-        snapshotRepo.observeSales(farmId, currentUserId),
-        snapshotRepo.observePurchases(farmId, currentUserId)
+        if (canReadCustomers) snapshotRepo.observeCustomers(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadSuppliers) snapshotRepo.observeSuppliers(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadSales) snapshotRepo.observeSales(farmId, currentUserId) else flowOf(emptyList()),
+        if (canReadFinanceAndAudit) snapshotRepo.observePurchases(farmId, currentUserId) else flowOf(emptyList())
     ) { customers, suppliers, sales, purchases ->
         CommerceSlice(customers, suppliers, sales, purchases)
     }
 
     private val governanceStream = combine(
-        snapshotRepo.observeLedgerEntries(farmId, currentUserId),
+        if (canReadFinanceAndAudit) snapshotRepo.observeLedgerEntries(farmId, currentUserId) else flowOf(emptyList()),
         snapshotRepo.observeApprovals(farmId, currentUserId),
         snapshotRepo.observeTasks(farmId, currentUserId),
-        snapshotRepo.observeAuditLogs(farmId, currentUserId)
+        if (canReadFinanceAndAudit) snapshotRepo.observeAuditLogs(farmId, currentUserId) else flowOf(emptyList())
     ) { ledger, approvals, tasks, audit ->
         GovernanceSlice(ledger, approvals, tasks, audit)
     }

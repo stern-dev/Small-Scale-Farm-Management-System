@@ -1,6 +1,9 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -470,5 +473,54 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("feed_submit_button").assertIsEnabled().performClick()
         assertEquals(StockLocation.CROPS, capturedLoc)
         assertEquals(25.0, capturedQty, 0.01)
+    }
+
+    @Test
+    fun `dashboard enforces strict role isolation for supervisor and cashier`() {
+        val farm = Farm(id = "f1", name = "Nakuru Main", location = "Nakuru")
+        val supervisor = FarmMember(uid = "u-sup", displayName = "Jane Supervisor", role = StaffRole.SUPERVISOR.wire)
+        val cashier = FarmMember(uid = "u-cash", displayName = "Peter Cashier", role = StaffRole.CASHIER.wire)
+        val snapshot = FarmOperationalSnapshot(
+            flocks = listOf(Flock(id = "fl1", name = "Layers A", currentCount = 250L, totalEggsUsable = 180L, status = "active")),
+            crops = listOf(CropCycle(id = "c1", cropName = "Maize", status = "growing")),
+            inventory = listOf(InventoryItem(id = "i1", name = "Eggs", retailQty = 12.0, totalQty = 20.0))
+        )
+
+        var activeMember by mutableStateOf(supervisor)
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                DashboardScreen(
+                    farm = farm,
+                    member = activeMember,
+                    capabilities = RolePolicy.capabilitiesFor(activeMember.staffRole(), farm),
+                    snapshot = snapshot,
+                    onNavigateToPos = {},
+                    onNavigateToPoultry = {},
+                    onNavigateToCrops = {},
+                    onNavigateToInventory = {},
+                    onNavigateToApprovals = {},
+                    onNavigateToTasks = {},
+                    onNavigateToFinance = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Supervisor sees Poultry & Crops, NOT Retail Sales or POS quick action
+        composeRule.onNodeWithTag("dash_quick_poultry").assertIsDisplayed()
+        composeRule.onNodeWithText("Inventory SKUs").assertIsDisplayed()
+        composeRule.onNodeWithText("Poultry Flocks").assertIsDisplayed()
+        composeRule.onNodeWithText("Active Crops").assertIsDisplayed()
+        composeRule.onNodeWithText("Retail Sales").assertDoesNotExist()
+        composeRule.onNodeWithTag("dash_quick_pos").assertDoesNotExist()
+
+        // Switch to Cashier -> sees Retail POS & Retail Shop Stock, NOT Poultry/Crops
+        activeMember = cashier
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dash_quick_pos").assertIsDisplayed()
+        composeRule.onNodeWithText("Retail Sales").assertIsDisplayed()
+        composeRule.onNodeWithText("Retail Shop Stock").assertIsDisplayed()
+        composeRule.onNodeWithText("Poultry Flocks").assertDoesNotExist()
+        composeRule.onNodeWithText("Active Crops").assertDoesNotExist()
     }
 }

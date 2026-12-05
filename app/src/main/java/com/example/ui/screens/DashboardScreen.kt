@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Agriculture
 import androidx.compose.material.icons.filled.Approval
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TaskAlt
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -171,12 +171,12 @@ fun DashboardScreen(
                             title = "Net Profit (P&L)",
                             value = FormatUtils.formatKes(snapshot.consolidatedPnl.netProfitKes),
                             subtitle = "Rev ${FormatUtils.formatKes(snapshot.consolidatedPnl.totalRevenueKes)}",
-                            icon = Icons.Default.TrendingUp,
+                            icon = Icons.AutoMirrored.Filled.TrendingUp,
                             accentColor = if (snapshot.consolidatedPnl.netProfitKes >= 0) EmeraldPrimary else CrimsonError,
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToFinance
                         )
-                    } else {
+                    } else if (capabilities.canOperatePos) {
                         KpiMetricCard(
                             title = "Retail Sales",
                             value = FormatUtils.formatKes(salesRev),
@@ -195,28 +195,71 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToInventory
                         )
+                    } else {
+                        KpiMetricCard(
+                            title = "Inventory SKUs",
+                            value = "${snapshot.inventory.size}",
+                            subtitle = "${snapshot.lowStockItems.size} low stock alerts",
+                            icon = Icons.Default.Inventory2,
+                            accentColor = CobaltAccent,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToInventory
+                        )
+                        KpiMetricCard(
+                            title = "Pending Alerts",
+                            value = "${snapshot.pendingApprovalsCount + snapshot.lowStockItems.size + snapshot.overdueTasksCount}",
+                            subtitle = "${snapshot.pendingApprovalsCount} approvals • ${snapshot.overdueTasksCount} overdue",
+                            icon = Icons.Default.NotificationsActive,
+                            accentColor = if (snapshot.pendingApprovalsCount + snapshot.overdueTasksCount > 0) AmberWarning else EmeraldPrimary,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToApprovals
+                        )
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiMetricCard(
-                        title = "Poultry Flocks",
-                        value = "$totalLiveBirds birds",
-                        subtitle = "$totalUsableEggs usable eggs logged",
-                        icon = Icons.Default.Egg,
-                        accentColor = AmberWarning,
-                        modifier = Modifier.weight(1f),
-                        onClick = onNavigateToPoultry
-                    )
-                    KpiMetricCard(
-                        title = "Active Crops",
-                        value = "${activeCrops.size} cycles",
-                        subtitle = "${snapshot.plots.size} plots registered",
-                        icon = Icons.Default.Agriculture,
-                        accentColor = EmeraldPrimary,
-                        modifier = Modifier.weight(1f),
-                        onClick = onNavigateToCrops
-                    )
+                if (capabilities.canManagePoultry || capabilities.canManageCropsAndPlots || capabilities.canViewFinancials) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiMetricCard(
+                            title = "Poultry Flocks",
+                            value = "$totalLiveBirds birds",
+                            subtitle = "$totalUsableEggs usable eggs logged",
+                            icon = Icons.Default.Egg,
+                            accentColor = AmberWarning,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToPoultry
+                        )
+                        KpiMetricCard(
+                            title = "Active Crops",
+                            value = "${activeCrops.size} cycles",
+                            subtitle = "${snapshot.plots.size} plots registered",
+                            icon = Icons.Default.Agriculture,
+                            accentColor = EmeraldPrimary,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToCrops
+                        )
+                    }
+                } else if (capabilities.canManageCustomers) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val retailUnits = snapshot.inventory.sumOf { it.retailQty }
+                        KpiMetricCard(
+                            title = "Retail Shop Stock",
+                            value = "${retailUnits.toInt()} units",
+                            subtitle = "${snapshot.inventory.count { it.retailQty > 0 }} items on shelf",
+                            icon = Icons.Default.ShoppingCart,
+                            accentColor = CobaltAccent,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToPos
+                        )
+                        KpiMetricCard(
+                            title = "Customer Credit Due",
+                            value = FormatUtils.formatKes(snapshot.wallets.receivablesKes),
+                            subtitle = "${snapshot.customers.size} registered customers",
+                            icon = Icons.Default.AccountBalanceWallet,
+                            accentColor = AmberWarning,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToFinance
+                        )
+                    }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

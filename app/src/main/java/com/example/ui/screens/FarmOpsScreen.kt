@@ -86,6 +86,18 @@ fun FarmOpsScreen(
     isSubmitting: Boolean,
     viewModel: FarmDataViewModel
 ) {
+    val canViewFarmOps = capabilities.canManagePoultry || capabilities.canManageCropsAndPlots || capabilities.canViewFinancials
+    if (!canViewFarmOps) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            EmptyStateCard(
+                icon = Icons.Default.Agriculture,
+                title = "Farm Operations Restricted",
+                description = "Poultry flocks, crop cycles, and land plots are accessible to Field Supervisors, Farm Managers, Accountants, and Owners."
+            )
+        }
+        return
+    }
+
     var activeTab by remember { mutableIntStateOf(initialTab) }
     LaunchedEffect(initialTab) { activeTab = initialTab }
 
