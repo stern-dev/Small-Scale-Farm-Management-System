@@ -37,7 +37,12 @@ import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.StaffRole
 import com.example.domain.model.StockLocation
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.performTextReplacement
+import com.example.ui.MamaFarmModuleScaffold
 import com.example.ui.screens.ActiveRbacSummaryCard
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BirdHarvestDialog
@@ -50,6 +55,7 @@ import com.example.ui.screens.ManagerLimitsPolicyCard
 import com.example.ui.screens.PreRegisterStaffDialog
 import com.example.ui.screens.WorkspaceSetupScreen
 import com.example.ui.theme.MamaFarmTheme
+import com.example.ui.viewmodel.FarmDataUiState
 import com.example.ui.viewmodel.FarmOperationalSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -522,5 +528,91 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Retail Shop Stock").assertIsDisplayed()
         composeRule.onNodeWithText("Poultry Flocks").assertDoesNotExist()
         composeRule.onNodeWithText("Active Crops").assertDoesNotExist()
+    }
+
+    @Test
+    fun `navigation scaffold filters tabs by role opens overview first and redirects on live role demotion`() {
+        val farm1 = Farm(id = "f1", name = "Nakuru Main", location = "Nakuru")
+        val farm2 = Farm(id = "f2", name = "Eldoret Annex", location = "Uasin Gishu")
+        var currentMember by mutableStateOf(
+            FarmMember(
+                uid = "u1",
+                email = "staff@mamafarm.ke",
+                displayName = "David Manager",
+                role = StaffRole.MANAGER.wire,
+                active = true
+            )
+        )
+        var switchedToFarmId = ""
+        var signedOut = false
+        val snapshot = FarmOperationalSnapshot()
+
+        composeRule.setContent {
+            val caps = RolePolicy.capabilitiesFor(currentMember.staffRole(), farm1)
+            val snackbarHostState = remember { SnackbarHostState() }
+            MamaFarmTheme {
+                MamaFarmModuleScaffold(
+                    farm = farm1,
+                    farms = listOf(farm1, farm2),
+                    member = currentMember,
+                    capabilities = caps,
+                    farmUiState = FarmDataUiState.Success(snapshot),
+                    cartCount = 0,
+                    snackbarHostState = snackbarHostState,
+                    onSwitchFarm = { switchedToFarmId = it },
+                    onSignOut = { signedOut = true },
+                    overviewScreen = { _, _ -> Text("OVERVIEW_ROUTE_CONTENT") },
+                    posScreen = { _, _ -> Text("POS_ROUTE_CONTENT") },
+                    farmOpsScreen = { _, _ -> Text("FARM_OPS_ROUTE_CONTENT") },
+                    inventoryScreen = { _ -> Text("INVENTORY_ROUTE_CONTENT") },
+                    financeScreen = { _, _ -> Text("FINANCE_ROUTE_CONTENT") },
+                    approvalsScreen = { _, _ -> Text("APPROVALS_ROUTE_CONTENT") },
+                    adminScreen = { _, _ -> Text("ADMIN_ROUTE_CONTENT") }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Always lands on Overview first & Manager sees all 5 nav tabs
+        composeRule.onNodeWithText("OVERVIEW_ROUTE_CONTENT").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_overview").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_pos").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_farm_ops").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_inventory").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_more").assertIsDisplayed()
+
+        // Navigate Manager to Farm Ops
+        composeRule.onNodeWithTag("nav_farm_ops").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("FARM_OPS_ROUTE_CONTENT").assertIsDisplayed()
+
+        // Live RBAC role update: demote to Cashier -> Farm Ops & Inventory disappear and route redirects to Overview
+        currentMember = currentMember.copy(role = StaffRole.CASHIER.wire)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("OVERVIEW_ROUTE_CONTENT").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_farm_ops").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_inventory").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_pos").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_more").assertIsDisplayed()
+
+        // Cashier opens More Hub -> Finance Contacts link opens Contacts, Reports card hidden
+        composeRule.onNodeWithTag("nav_more").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hub_finance_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("hub_reports_card").assertDoesNotExist()
+
+        // Top-bar account menu switches farm and triggers sign out
+        composeRule.onNodeWithTag("top_account_menu_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("staff@mamafarm.ke").assertIsDisplayed()
+        composeRule.onNodeWithTag("menu_switch_farm_f2").performClick()
+        composeRule.waitForIdle()
+        assertEquals("f2", switchedToFarmId)
+
+        composeRule.onNodeWithTag("top_account_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("menu_sign_out_item").performClick()
+        composeRule.waitForIdle()
+        assertTrue(signedOut)
     }
 }

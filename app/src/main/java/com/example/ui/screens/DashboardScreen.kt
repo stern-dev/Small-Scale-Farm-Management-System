@@ -186,15 +186,28 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToPos
                         )
-                        KpiMetricCard(
-                            title = "Inventory SKUs",
-                            value = "${snapshot.inventory.size}",
-                            subtitle = "${snapshot.lowStockItems.size} low stock alerts",
-                            icon = Icons.Default.Inventory2,
-                            accentColor = CobaltAccent,
-                            modifier = Modifier.weight(1f),
-                            onClick = onNavigateToInventory
-                        )
+                        if (capabilities.canManageInventory) {
+                            KpiMetricCard(
+                                title = "Inventory SKUs",
+                                value = "${snapshot.inventory.size}",
+                                subtitle = "${snapshot.lowStockItems.size} low stock alerts",
+                                icon = Icons.Default.Inventory2,
+                                accentColor = CobaltAccent,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateToInventory
+                            )
+                        } else {
+                            val openTasks = snapshot.tasks.count { it.status != "done" }
+                            KpiMetricCard(
+                                title = "Active Tasks",
+                                value = "$openTasks",
+                                subtitle = "${snapshot.overdueTasksCount} overdue",
+                                icon = Icons.Default.TaskAlt,
+                                accentColor = CobaltAccent,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateToTasks
+                            )
+                        }
                     } else {
                         KpiMetricCard(
                             title = "Inventory SKUs",
@@ -263,15 +276,28 @@ fun DashboardScreen(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KpiMetricCard(
-                        title = "Inventory Value",
-                        value = FormatUtils.formatKes(snapshot.wallets.inventoryValuationKes),
-                        subtitle = "${snapshot.inventory.size} tracked SKUs",
-                        icon = Icons.Default.Inventory2,
-                        accentColor = CobaltAccent,
-                        modifier = Modifier.weight(1f),
-                        onClick = onNavigateToInventory
-                    )
+                    if (capabilities.canManageInventory) {
+                        KpiMetricCard(
+                            title = "Inventory Value",
+                            value = FormatUtils.formatKes(snapshot.wallets.inventoryValuationKes),
+                            subtitle = "${snapshot.inventory.size} tracked SKUs",
+                            icon = Icons.Default.Inventory2,
+                            accentColor = CobaltAccent,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToInventory
+                        )
+                    } else {
+                        val readyCount = snapshot.inventory.count { it.retailQty > 0 }
+                        KpiMetricCard(
+                            title = "Shop Products",
+                            value = "$readyCount SKUs",
+                            subtitle = "Ready for retail POS",
+                            icon = Icons.Default.Inventory2,
+                            accentColor = CobaltAccent,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToPos
+                        )
+                    }
                     KpiMetricCard(
                         title = "Pending Alerts",
                         value = "${snapshot.pendingApprovalsCount + snapshot.lowStockItems.size + snapshot.overdueTasksCount}",
@@ -303,7 +329,8 @@ fun DashboardScreen(
             )
         }
 
-        if (snapshot.lowStockItems.isEmpty() && snapshot.pendingApprovalsCount == 0 && snapshot.overdueTasksCount == 0) {
+        val visibleLowStock = if (capabilities.canManageInventory) snapshot.lowStockItems else emptyList()
+        if (visibleLowStock.isEmpty() && snapshot.pendingApprovalsCount == 0 && snapshot.overdueTasksCount == 0) {
             item {
                 EmptyStateCard(
                     icon = Icons.Default.TaskAlt,
@@ -325,11 +352,11 @@ fun DashboardScreen(
                     )
                 }
             }
-            if (snapshot.lowStockItems.isNotEmpty()) {
+            if (visibleLowStock.isNotEmpty()) {
                 item {
-                    val names = snapshot.lowStockItems.take(3).joinToString(", ") { "${it.name} (${it.totalQty})" }
+                    val names = visibleLowStock.take(3).joinToString(", ") { "${it.name} (${it.totalQty})" }
                     AlertBannerCard(
-                        title = "${snapshot.lowStockItems.size} Low Stock Item(s)",
+                        title = "${visibleLowStock.size} Low Stock Item(s)",
                         subtitle = names,
                         color = CrimsonError,
                         icon = Icons.Default.WarningAmber,

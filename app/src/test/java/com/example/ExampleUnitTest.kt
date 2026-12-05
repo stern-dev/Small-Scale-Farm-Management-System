@@ -5,11 +5,17 @@ import com.example.domain.export.ReportKind
 import com.example.domain.logic.BusinessCalculations
 import com.example.domain.logic.CartLine
 import com.example.domain.logic.FormatUtils
+import com.example.domain.logic.MoreModuleKey
+import com.example.domain.logic.NavigationPolicy
 import com.example.domain.logic.RolePolicy
+import com.example.domain.logic.RootSessionRoute
+import com.example.domain.logic.ShellRoutes
+import com.example.domain.logic.TopSection
 import com.example.domain.model.CropCycle
 import com.example.domain.model.Customer
 import com.example.domain.model.Department
 import com.example.domain.model.Farm
+import com.example.domain.model.FarmMember
 import com.example.domain.model.Flock
 import com.example.domain.model.InventoryCategory
 import com.example.domain.model.InventoryItem
@@ -20,6 +26,7 @@ import com.example.domain.model.SaleLineItem
 import com.example.domain.model.StaffRole
 import com.example.domain.model.Supplier
 import com.example.domain.model.TransferReason
+import com.example.ui.viewmodel.WorkspaceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -332,5 +339,105 @@ class ExampleUnitTest {
             suppliers = emptyList()
         )
         assertTrue(prodCsv.contains("Harvested: 60 (108.0 kg)"))
+    }
+
+    @Test
+    fun `navigation policy resolves root session route from auth and membership state`() {
+        val farm = Farm(id = "f1", name = "Nakuru Main")
+        val activeMember = FarmMember(uid = "u1", role = StaffRole.SUPERVISOR.wire, active = true)
+        val disabledMember = FarmMember(uid = "u1", role = StaffRole.SUPERVISOR.wire, active = false)
+
+        assertEquals(
+            RootSessionRoute.AUTH,
+            NavigationPolicy.resolveRootSessionRoute(isSignedIn = false, workspaceState = WorkspaceState.Loading)
+        )
+        assertEquals(
+            RootSessionRoute.LOADING,
+            NavigationPolicy.resolveRootSessionRoute(isSignedIn = true, workspaceState = WorkspaceState.Loading)
+        )
+        assertEquals(
+            RootSessionRoute.ERROR,
+            NavigationPolicy.resolveRootSessionRoute(isSignedIn = true, workspaceState = WorkspaceState.Error("Offline"))
+        )
+        assertEquals(
+            RootSessionRoute.WORKSPACE_SETUP,
+            NavigationPolicy.resolveRootSessionRoute(
+                isSignedIn = true,
+                workspaceState = WorkspaceState.Ready(null, emptyList(), null, emptyList(), null, emptyList(), emptyList())
+            )
+        )
+        assertEquals(
+            RootSessionRoute.ACCESS_DISABLED,
+            NavigationPolicy.resolveRootSessionRoute(
+                isSignedIn = true,
+                workspaceState = WorkspaceState.Ready(null, listOf(farm), farm, listOf(disabledMember), disabledMember, emptyList(), emptyList())
+            )
+        )
+        assertEquals(
+            RootSessionRoute.SHELL,
+            NavigationPolicy.resolveRootSessionRoute(
+                isSignedIn = true,
+                workspaceState = WorkspaceState.Ready(null, listOf(farm), farm, listOf(activeMember), activeMember, emptyList(), emptyList())
+            )
+        )
+    }
+
+    @Test
+    fun `navigation policy filters bottom tabs more hub cards and route guards per role`() {
+        val owner = RolePolicy.capabilitiesFor(StaffRole.OWNER)
+        val manager = RolePolicy.capabilitiesFor(StaffRole.MANAGER)
+        val supervisor = RolePolicy.capabilitiesFor(StaffRole.SUPERVISOR)
+        val cashier = RolePolicy.capabilitiesFor(StaffRole.CASHIER)
+        val accountant = RolePolicy.capabilitiesFor(StaffRole.ACCOUNTANT)
+
+        assertEquals(
+            listOf(TopSection.OVERVIEW, TopSection.POS, TopSection.FARM_OPS, TopSection.INVENTORY, TopSection.MORE),
+            NavigationPolicy.visibleTopSections(owner)
+        )
+        assertEquals(
+            NavigationPolicy.visibleTopSections(owner),
+            NavigationPolicy.visibleTopSections(manager)
+        )
+        assertEquals(
+            listOf(TopSection.OVERVIEW, TopSection.FARM_OPS, TopSection.INVENTORY, TopSection.MORE),
+            NavigationPolicy.visibleTopSections(supervisor)
+        )
+        assertEquals(
+            listOf(TopSection.OVERVIEW, TopSection.POS, TopSection.MORE),
+            NavigationPolicy.visibleTopSections(cashier)
+        )
+        assertEquals(
+            listOf(TopSection.OVERVIEW, TopSection.INVENTORY, TopSection.MORE),
+            NavigationPolicy.visibleTopSections(accountant)
+        )
+
+        // Supervisor More hub omits Finance & Reports/Audit
+        assertEquals(
+            listOf(MoreModuleKey.APPROVALS, MoreModuleKey.TASKS, MoreModuleKey.TEAM_WORKSPACES),
+            NavigationPolicy.visibleMoreModules(supervisor)
+        )
+        // Cashier More hub keeps Contacts, Approvals, Tasks, Workspaces and omits Reports/Audit
+        assertEquals(
+            listOf(MoreModuleKey.FINANCE_CONTACTS, MoreModuleKey.APPROVALS, MoreModuleKey.TASKS, MoreModuleKey.TEAM_WORKSPACES),
+            NavigationPolicy.visibleMoreModules(cashier)
+        )
+        assertEquals(2, NavigationPolicy.defaultFinanceTab(cashier))
+        assertEquals(0, NavigationPolicy.defaultFinanceTab(accountant))
+
+        // Route RBAC guards
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.POS, 0, supervisor))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_FINANCE_PATTERN, 0, supervisor))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 0, supervisor))
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 2, supervisor))
+
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.FARM_OPS_PATTERN, 0, cashier))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.INVENTORY, 0, cashier))
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_FINANCE_PATTERN, 2, cashier))
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 2, cashier))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 0, cashier))
+
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.POS, 0, accountant))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.FARM_OPS_PATTERN, 0, accountant))
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 0, accountant))
     }
 }
