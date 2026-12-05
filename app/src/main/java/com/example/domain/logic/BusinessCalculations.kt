@@ -113,6 +113,16 @@ object BusinessCalculations {
         return flock.totalFeedCostKes / flock.totalEggsUsable.toDouble()
     }
 
+    fun suggestEggInventoryCreditQty(usableEggs: Long, unit: String): Double {
+        if (usableEggs <= 0L) return 0.0
+        val normalized = unit.trim().lowercase(Locale.US)
+        return when {
+            "tray" in normalized || "crate" in normalized -> roundCurrency(usableEggs.toDouble() / 30.0)
+            "dozen" in normalized || "doz" in normalized -> roundCurrency(usableEggs.toDouble() / 12.0)
+            else -> usableEggs.toDouble()
+        }
+    }
+
     fun cropCostPerUsableUnit(crop: CropCycle): Double {
         if (crop.usableYieldQty <= 0.0) return 0.0
         return roundCurrency(crop.accumulatedCostKes / crop.usableYieldQty)
@@ -231,4 +241,14 @@ object FormatUtils {
     fun formatDateTime(millis: Long): String = dateTimeFormat.format(Date(millis))
 
     fun formatDate(millis: Long): String = dateFormat.format(Date(millis))
+
+    fun formatEditableQty(qty: Double): String {
+        if (qty <= 0.0) return ""
+        val asLong = qty.toLong()
+        return if (kotlin.math.abs(qty - asLong.toDouble()) < 0.0001) {
+            asLong.toString()
+        } else {
+            String.format(Locale.US, "%.2f", qty).trimEnd('0').trimEnd('.')
+        }
+    }
 }

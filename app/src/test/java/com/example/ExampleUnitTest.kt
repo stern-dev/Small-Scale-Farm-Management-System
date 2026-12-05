@@ -12,6 +12,7 @@ import com.example.domain.logic.RootSessionRoute
 import com.example.domain.logic.ShellRoutes
 import com.example.domain.logic.TopSection
 import com.example.domain.model.CropCycle
+import com.example.domain.model.CropStage
 import com.example.domain.model.Customer
 import com.example.domain.model.Department
 import com.example.domain.model.Farm
@@ -29,6 +30,7 @@ import com.example.domain.model.TransferReason
 import com.example.ui.viewmodel.WorkspaceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -439,5 +441,43 @@ class ExampleUnitTest {
         assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.POS, 0, accountant))
         assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.FARM_OPS_PATTERN, 0, accountant))
         assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 0, accountant))
+    }
+
+    @Test
+    fun `egg inventory credit helper auto-converts trays dozens and pieces accurately`() {
+        assertEquals(10.0, BusinessCalculations.suggestEggInventoryCreditQty(300L, "trays"), 0.01)
+        assertEquals(1.5, BusinessCalculations.suggestEggInventoryCreditQty(45L, "Tray"), 0.01)
+        assertEquals(2.0, BusinessCalculations.suggestEggInventoryCreditQty(24L, "dozens"), 0.01)
+        assertEquals(75.0, BusinessCalculations.suggestEggInventoryCreditQty(75L, "pcs"), 0.01)
+        assertEquals(0.0, BusinessCalculations.suggestEggInventoryCreditQty(0L, "trays"), 0.01)
+
+        assertEquals("10", FormatUtils.formatEditableQty(10.0))
+        assertEquals("1.5", FormatUtils.formatEditableQty(1.5))
+        assertEquals("", FormatUtils.formatEditableQty(0.0))
+    }
+
+    @Test
+    fun `crop stage enum maps wire statuses transitions cleanly and calculates crop cost per usable unit`() {
+        assertEquals(CropStage.PLANTED, CropStage.fromWire("planted"))
+        assertEquals(CropStage.GROWING, CropStage.fromWire("growing"))
+        assertEquals(CropStage.HARVESTED, CropStage.fromWire("harvested"))
+        assertEquals(CropStage.CLOSED, CropStage.fromWire("closed"))
+        assertEquals(CropStage.PLANTED, CropStage.fromWire("unknown"))
+
+        assertEquals(CropStage.GROWING, CropStage.PLANTED.nextExplicitStage())
+        assertEquals(CropStage.CLOSED, CropStage.GROWING.nextExplicitStage())
+        assertEquals(CropStage.CLOSED, CropStage.HARVESTED.nextExplicitStage())
+        assertNull(CropStage.CLOSED.nextExplicitStage())
+
+        val crop = CropCycle(
+            id = "c1",
+            cropName = "Sukuma Wiki",
+            accumulatedCostKes = 6_400.0,
+            harvestedGrossQty = 180.0,
+            harvestedLossQty = 20.0,
+            usableYieldQty = 160.0,
+            status = CropStage.HARVESTED.wire
+        )
+        assertEquals(40.0, BusinessCalculations.cropCostPerUsableUnit(crop), 0.01)
     }
 }

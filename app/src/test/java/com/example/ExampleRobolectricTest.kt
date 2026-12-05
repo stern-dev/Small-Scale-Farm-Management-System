@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,39 +26,52 @@ import com.example.domain.model.ApprovalRequest
 import com.example.domain.model.ApprovalStatus
 import com.example.domain.model.ApprovalType
 import com.example.domain.model.BirdType
+import com.example.domain.model.CropActivity
 import com.example.domain.model.CropCycle
+import com.example.domain.model.CropStage
 import com.example.domain.model.Department
 import com.example.domain.model.Farm
 import com.example.domain.model.FarmInvite
 import com.example.domain.model.FarmMember
+import com.example.domain.model.FarmingSeason
 import com.example.domain.model.Flock
 import com.example.domain.model.InventoryCategory
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
+import com.example.domain.model.Plot
 import com.example.domain.model.StaffRole
 import com.example.domain.model.StockLocation
+import com.example.domain.model.TransferReason
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
+import com.example.domain.model.PoultryLog
 import com.example.ui.MamaFarmModuleScaffold
 import com.example.ui.screens.ActiveRbacSummaryCard
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BirdHarvestDialog
 import com.example.ui.screens.CropHarvestDialog
+import com.example.ui.screens.CropManagementContent
+import com.example.ui.screens.CropStageUpdateDialog
+import com.example.ui.screens.CropStockTransferDialog
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.EditManagerLimitsDialog
 import com.example.ui.screens.EggCollectionDialog
 import com.example.ui.screens.FeedIssueDialog
 import com.example.ui.screens.ManagerLimitsPolicyCard
+import com.example.ui.screens.MortalityHealthDialog
+import com.example.ui.screens.PoultryManagementContent
 import com.example.ui.screens.PreRegisterStaffDialog
 import com.example.ui.screens.WorkspaceSetupScreen
 import com.example.ui.theme.MamaFarmTheme
 import com.example.ui.viewmodel.FarmDataUiState
 import com.example.ui.viewmodel.FarmOperationalSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -417,7 +431,7 @@ class ExampleRobolectricTest {
         )
         val maizeSku = InventoryItem(id = "crp-1", name = "Dry Maize", category = InventoryCategory.CROP_PRODUCE.wire, unit = "kg")
         var capturedGross = 0.0
-        var capturedAuto = false
+        var capturedAuto = true
 
         composeRule.setContent {
             MamaFarmTheme {
@@ -435,11 +449,11 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("crop_harvest_gross_input").performScrollTo().performTextInput("200")
-        composeRule.onNodeWithTag("crop_autotransfer_checkbox").performScrollTo().performClick()
+        composeRule.onNodeWithTag("crop_manual_transfer_notice").performScrollTo().assertIsDisplayed()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("crop_harvest_submit_button").assertIsEnabled().performClick()
         assertEquals(200.0, capturedGross, 0.01)
-        assertTrue(capturedAuto)
+        assertFalse(capturedAuto)
     }
 
     @Test
@@ -614,5 +628,351 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("menu_sign_out_item").performClick()
         composeRule.waitForIdle()
         assertTrue(signedOut)
+    }
+
+    @Test
+    fun `poultry workspace switches subviews shows live stock and elevated mortality alert`() {
+        val alertFlock = Flock(
+            id = "fl-1",
+            name = "House A Layers",
+            birdType = BirdType.LAYERS.wire,
+            houseName = "Barn 1",
+            initialCount = 100L,
+            currentCount = 90L,
+            totalMortality = 10L, // 10% -> triggers >5% alert
+            totalEggsUsable = 420L,
+            status = "active"
+        )
+        val eggStock = InventoryItem(
+            id = "egg-sku",
+            name = "Tray Eggs",
+            category = InventoryCategory.EGGS.wire,
+            unit = "trays",
+            poultryQty = 14.0,
+            retailQty = 6.0,
+            centralStoreQty = 0.0,
+            totalQty = 20.0,
+            reorderThreshold = 5.0
+        )
+        val prodLog = PoultryLog(
+            id = "log-prod",
+            flockId = "fl-1",
+            flockName = "House A Layers",
+            logType = "egg_collection",
+            eggsCollected = 90L,
+            eggsRejected = 0L,
+            usableEggs = 90L,
+            inventoryCreditQty = 3.0
+        )
+        val mortLog = PoultryLog(
+            id = "log-mort",
+            flockId = "fl-1",
+            flockName = "House A Layers",
+            logType = "mortality",
+            mortalityCount = 4L,
+            notes = "Heat stress overnight"
+        )
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                PoultryManagementContent(
+                    flocks = listOf(alertFlock),
+                    poultryLogs = listOf(prodLog, mortLog),
+                    inventory = listOf(eggStock),
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.SUPERVISOR),
+                    isSubmitting = false,
+                    onCreateFlock = { _, _, _, _, _, _, _, _, _ -> },
+                    onRecordEggs = { _, _, _, _, _, _, _ -> },
+                    onRecordHarvest = { _, _, _, _, _, _, _ -> },
+                    onRecordFeed = { _, _, _, _, _ -> },
+                    onRecordMortalityOrHealth = { _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Flocks sub-view shows live poultry stock strip & flock card
+        composeRule.onNodeWithTag("live_poultry_stock_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("poultry_stock_card_egg-sku").assertIsDisplayed()
+        composeRule.onNodeWithTag("poultry_flocks_list").performScrollToNode(hasTestTag("flock_card_fl-1"))
+        composeRule.onNodeWithTag("flock_card_fl-1").assertIsDisplayed()
+
+        // Switch to Production sub-view
+        composeRule.onNodeWithTag("poultry_subview_production").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("production_quick_eggs").assertIsDisplayed()
+        composeRule.onNodeWithTag("poultry_production_list").performScrollToNode(hasTestTag("production_log_log-prod"))
+        composeRule.onNodeWithTag("production_log_log-prod").assertIsDisplayed()
+        composeRule.onNodeWithTag("mortality_log_log-mort").assertDoesNotExist()
+
+        // Switch to Mortality sub-view -> shows >5% banner & mortality record only
+        composeRule.onNodeWithTag("poultry_subview_mortality").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("high_mortality_alert_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("poultry_mortality_list").performScrollToNode(hasTestTag("mortality_log_log-mort"))
+        composeRule.onNodeWithTag("mortality_log_log-mort").assertIsDisplayed()
+        composeRule.onNodeWithTag("production_log_log-prod").assertDoesNotExist()
+    }
+
+    @Test
+    fun `egg collection auto-calculates trays and supports manual override`() {
+        val flock = Flock(
+            id = "f-lay",
+            name = "Layers 1",
+            defaultProduceItemId = "egg-1",
+            initialCount = 400L,
+            currentCount = 400L
+        )
+        val eggSku = InventoryItem(
+            id = "egg-1",
+            name = "Layer Eggs",
+            category = InventoryCategory.EGGS.wire,
+            unit = "trays",
+            poultryQty = 5.0
+        )
+        var capturedCreditQty = 0.0
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                EggCollectionDialog(
+                    flock = flock,
+                    eggItems = listOf(eggSku),
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { _, _, _, qty, _, _ -> capturedCreditQty = qty }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("egg_collected_input").performScrollTo().performTextInput("300")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Usable Eggs: 300 pcs • Laying Rate: 75.0%").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("egg_credit_qty_input").performScrollTo().assertTextContains("10")
+
+        // Override manually, then submit
+        composeRule.onNodeWithTag("egg_credit_qty_input").performTextReplacement("9.5")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("egg_auto_reset_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("egg_submit_button").assertIsEnabled().performClick()
+        assertEquals(9.5, capturedCreditQty, 0.01)
+    }
+
+    @Test
+    fun `mortality dialog validates live bird limit and submits simple count with optional notes`() {
+        val flock = Flock(
+            id = "f-lay",
+            name = "Layers 1",
+            defaultProduceItemId = "egg-1",
+            initialCount = 400L,
+            currentCount = 400L
+        )
+        var capturedMortCount = 0L
+        var capturedMortNotes = ""
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                MortalityHealthDialog(
+                    flock = flock,
+                    initialMortalityMode = true,
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { _, count, _, _, _, notes ->
+                        capturedMortCount = count
+                        capturedMortNotes = notes
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mortality_submit_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("mortality_count_input").performScrollTo().performTextInput("3")
+        composeRule.onNodeWithTag("mortality_notes_input").performScrollTo().performTextInput("Found in pen 2")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mortality_submit_button").assertIsEnabled().performClick()
+        assertEquals(3L, capturedMortCount)
+        assertEquals("Found in pen 2", capturedMortNotes)
+    }
+
+    @Test
+    fun `crop workspace switches cycles plots and harvests subviews and shows live crop stock`() {
+        val plot1 = Plot(
+            id = "pl-1",
+            name = "Block A",
+            acreage = 2.5,
+            soilType = "Red Loam",
+            irrigationSource = "Drip",
+            status = "planted",
+            activeCropId = "cr-1"
+        )
+        val plot2 = Plot(
+            id = "pl-2",
+            name = "Block B",
+            acreage = 1.5,
+            soilType = "Clay Loam",
+            irrigationSource = "Rainfed",
+            status = "available"
+        )
+        val season = FarmingSeason(
+            id = "sn-1",
+            name = "2026 Long Rains",
+            startDateLabel = "Mar 2026",
+            endDateLabel = "Aug 2026",
+            status = "active"
+        )
+        val crop1 = CropCycle(
+            id = "cr-1",
+            cropName = "Sukuma Wiki",
+            variety = "Collards",
+            plotId = "pl-1",
+            plotName = "Block A",
+            seasonId = "sn-1",
+            seasonName = "2026 Long Rains",
+            accumulatedCostKes = 4_200.0,
+            usableYieldQty = 120.0,
+            status = CropStage.GROWING.wire
+        )
+        val kaleSku = InventoryItem(
+            id = "inv-kale",
+            name = "Fresh Sukuma",
+            category = InventoryCategory.CROP_PRODUCE.wire,
+            unit = "kg",
+            cropQty = 45.0,
+            retailQty = 15.0,
+            totalQty = 60.0
+        )
+        val harvestAct = CropActivity(
+            id = "act-1",
+            cropId = "cr-1",
+            cropName = "Sukuma Wiki",
+            activityType = "harvest",
+            harvestGrossQty = 50.0,
+            harvestLossQty = 5.0,
+            usableYieldQty = 45.0,
+            qualityGrade = "Grade A"
+        )
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                CropManagementContent(
+                    crops = listOf(crop1),
+                    plots = listOf(plot1, plot2),
+                    seasons = listOf(season),
+                    cropActivities = listOf(harvestAct),
+                    inventory = listOf(kaleSku),
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.SUPERVISOR),
+                    isSubmitting = false,
+                    onCreatePlot = { _, _, _, _ -> },
+                    onCreateSeason = { _, _, _ -> },
+                    onPlantCrop = { _, _, _, _, _, _, _ -> },
+                    onUpdateStage = { _, _ -> },
+                    onRecordInputOrLabor = { _, _, _, _, _, _, _, _ -> },
+                    onRecordHarvest = { _, _, _, _, _, _, _, _ -> },
+                    onTransferCropStock = { _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Cycles sub-view: live Crop Store stock strip + GROWING stage pill & crop card
+        composeRule.onNodeWithTag("live_crop_stock_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_stock_card_inv-kale").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_stock_transfer_inv-kale").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_cycles_list").performScrollToNode(hasTestTag("crop_card_cr-1"))
+        composeRule.onNodeWithTag("crop_card_cr-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_stage_pill_cr-1").assertIsDisplayed()
+
+        // Plots sub-view: plot assignments + Plant Here on available plot + Farming Seasons
+        composeRule.onNodeWithTag("crop_subview_plots").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_plots_list").performScrollToNode(hasTestTag("plot_card_pl-1"))
+        composeRule.onNodeWithTag("plot_assignment_pl-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_plots_list").performScrollToNode(hasTestTag("plot_card_pl-2"))
+        composeRule.onNodeWithTag("plot_plant_here_pl-2").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_plots_list").performScrollToNode(hasTestTag("season_card_sn-1"))
+        composeRule.onNodeWithTag("season_card_sn-1").assertIsDisplayed()
+
+        // Harvests sub-view: quick harvest button + harvest activity card
+        composeRule.onNodeWithTag("crop_subview_harvests").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("harvests_quick_harvest_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("crop_harvests_list").performScrollToNode(hasTestTag("crop_activity_act-1"))
+        composeRule.onNodeWithTag("crop_activity_act-1").assertIsDisplayed()
+    }
+
+    @Test
+    fun `crop stage update dialog previews plot release when closing`() {
+        val crop = CropCycle(
+            id = "cr-2",
+            cropName = "Tomatoes",
+            plotName = "Greenhouse 1",
+            status = CropStage.PLANTED.wire
+        )
+        var capturedStage: CropStage? = null
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                CropStageUpdateDialog(
+                    crop = crop,
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { capturedStage = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Default next stage from PLANTED is GROWING
+        composeRule.onNodeWithTag("stage_update_submit_button").assertIsEnabled()
+
+        // Switching to Closed shows release plot banner and submits CLOSED
+        composeRule.onNodeWithText("Closed").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stage_close_release_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("stage_update_submit_button").performClick()
+        assertEquals(CropStage.CLOSED, capturedStage)
+    }
+
+    @Test
+    fun `crop stock transfer dialog validates balance and dispatches from crop store`() {
+        val maize = InventoryItem(
+            id = "inv-m",
+            name = "Dry Maize",
+            category = InventoryCategory.CROP_PRODUCE.wire,
+            unit = "kg",
+            cropQty = 50.0,
+            totalQty = 50.0
+        )
+        var capturedDest: StockLocation? = null
+        var capturedQty = 0.0
+        var capturedReason: TransferReason? = null
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                CropStockTransferDialog(
+                    item = maize,
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { dest, qty, reason, _ ->
+                        capturedDest = dest
+                        capturedQty = qty
+                        capturedReason = reason
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_transfer_submit_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("crop_transfer_qty_input").performScrollTo().performTextInput("75")
+        composeRule.waitForIdle()
+        // Exceeds 50 kg in Crop Store -> remains disabled
+        composeRule.onNodeWithTag("crop_transfer_submit_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("crop_transfer_qty_input").performTextReplacement("20")
+        composeRule.onNodeWithText("Poultry Unit").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_transfer_submit_button").assertIsEnabled().performClick()
+
+        assertEquals(StockLocation.POULTRY, capturedDest)
+        assertEquals(20.0, capturedQty, 0.01)
+        assertEquals(TransferReason.CROP_TO_POULTRY_FEED, capturedReason)
     }
 }

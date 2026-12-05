@@ -378,6 +378,15 @@ class FarmDataViewModel(
         productionRepo.plantCrop(farm.id, actor, farm.memberUids, cropName, variety, plot.id, plot.name, season.id, season.name, plantedLabel, expectedHarvestLabel, produceInventoryItemId)
     }
 
+    fun updateCropGrowthStage(
+        farm: Farm,
+        actor: FarmMember,
+        crop: CropCycle,
+        targetStage: com.example.domain.model.CropStage
+    ) = runMutation("${crop.cropName} stage updated to ${targetStage.label}.") {
+        productionRepo.updateCropGrowthStage(farm.id, actor, farm.memberUids, crop.id, targetStage)
+    }
+
     fun recordCropInputOrLabor(
         farm: Farm, actor: FarmMember, cropId: String, inventoryItemId: String?,
         sourceLocation: StockLocation, quantityUsed: Double, laborCostKes: Double,
@@ -390,10 +399,7 @@ class FarmDataViewModel(
         farm: Farm, actor: FarmMember, cropId: String, targetProduceItemId: String,
         grossQty: Double, lossQty: Double, grade: String, releasePlot: Boolean,
         autoTransferToRetail: Boolean = false, notes: String
-    ) = runMutation(
-        if (autoTransferToRetail) "Harvest stocked & auto-transferred to Retail."
-        else "Harvest recorded & added to inventory."
-    ) {
+    ) = runMutation("Harvest recorded & stocked into Crop Store.") {
         productionRepo.recordCropHarvest(farm.id, actor, farm.memberUids, cropId, targetProduceItemId, grossQty, lossQty, grade, releasePlot, autoTransferToRetail, notes)
     }
 

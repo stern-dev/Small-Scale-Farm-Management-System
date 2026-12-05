@@ -143,6 +143,30 @@ enum class TaskStatus(val wire: String, val label: String) {
     }
 }
 
+enum class CropStage(val wire: String, val label: String) {
+    PLANTED("planted", "Planted"),
+    GROWING("growing", "Growing"),
+    HARVESTED("harvested", "Harvested"),
+    CLOSED("closed", "Closed");
+
+    fun nextActionLabel(): String? = when (this) {
+        PLANTED -> "Mark Growing"
+        GROWING, HARVESTED -> "Close & Release Plot"
+        CLOSED -> null
+    }
+
+    fun nextExplicitStage(): CropStage? = when (this) {
+        PLANTED -> GROWING
+        GROWING, HARVESTED -> CLOSED
+        CLOSED -> null
+    }
+
+    companion object {
+        fun fromWire(raw: String?): CropStage =
+            entries.firstOrNull { it.wire == raw } ?: PLANTED
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(

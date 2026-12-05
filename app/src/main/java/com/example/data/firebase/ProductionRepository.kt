@@ -1073,6 +1073,73 @@ class ProductionRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateCropGrowthStage(
+        farmId: String,
+        actor: FarmMember,
+        memberUids: List<String>,
+        cropId: String,
+        targetStage: com.example.domain.model.CropStage
+    ): Result<Unit> {
+        val farmRef = db.collection("farms").document(farmId)
+        val cropRef = farmRef.collection("crops").document(cropId)
+        return try {
+            requireActorUid(actor)
+            check(RolePolicy.capabilitiesFor(actor.staffRole()).canManageCropsAndPlots) {
+                "Your role cannot update crop growth stages."
+            }
+
+            db.runTransaction { tx ->
+                val crop = tx.get(cropRef).toObject(CropCycle::class.java)
+                    ?: throw IllegalStateException("Crop cycle not found.")
+                require(crop.status != com.example.domain.model.CropStage.CLOSED.wire) {
+                    "Closed crop cycles cannot change stage."
+                }
+                val plotRef = crop.plotId.takeIf { it.isNotBlank() }?.let {
+                    farmRef.collection("plots").document(it)
+                }
+                val plotSnap = plotRef?.let { tx.get(it) }
+
+                tx.update(
+                    cropRef,
+                    mapOf(
+                        "status" to targetStage.wire,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (targetStage == com.example.domain.model.CropStage.CLOSED && plotRef != null && plotSnap?.exists() == true) {
+                    tx.update(
+                        plotRef,
+                        mapOf(
+                            "status" to "available",
+                            "activeCropId" to FieldValue.delete(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                tx.set(
+                    farmRef.collection("auditLogs").document(),
+                    buildAuditLogMap(
+                        farmId = farmId,
+                        actor = actor,
+                        department = Department.CROPS.wire,
+                        action = "CROP_STAGE_UPDATED",
+                        entityType = "CropCycle",
+                        entityId = cropId,
+                        summary = "Updated ${crop.cropName} stage to ${targetStage.label}",
+                        memberUids = memberUids
+                    )
+                )
+                null
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, cropRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun recordCropInputOrLabor(
         farmId: String,
         actor: FarmMember,
@@ -1312,6 +1379,7 @@ class ProductionRepository(private val db: FirebaseFirestore) {
                         plotRef,
                         mapOf(
                             "status" to "available",
+                            "activeCropId" to FieldValue.delete(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
