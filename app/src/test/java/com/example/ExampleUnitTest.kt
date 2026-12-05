@@ -34,11 +34,13 @@ import com.example.ui.screens.buildAuditFilterDescription
 import com.example.ui.screens.filterAuditLogs
 import com.example.ui.screens.formatAuditEntityLabel
 import com.example.ui.viewmodel.WorkspaceState
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Date
 
 class ExampleUnitTest {
 
@@ -605,5 +607,49 @@ class ExampleUnitTest {
         assertTrue(csv.contains("\"EGG_COLLECTION\""))
         assertTrue(csv.contains("\"Jane Supervisor\""))
         assertFalse(csv.contains("MF-1002"))
+    }
+
+    @Test
+    fun `daily cash flow sums today active sales and payments minus expenses and payables while excluding cogs voided and prior days`() {
+        val refMillis = 1_780_000_000_000L
+        val sameDayMorning = Timestamp(Date(refMillis - 3_600_000L))
+        val twoDaysAgo = Timestamp(Date(refMillis - 2L * 24L * 3_600_000L))
+
+        val sales = listOf(
+            Sale(id = "s1", totalKes = 3_500.0, voided = false, createdAt = sameDayMorning),
+            Sale(id = "s2", totalKes = 1_200.0, voided = false, createdAt = null), // pending local write = today
+            Sale(id = "s3", totalKes = 900.0, voided = true, createdAt = sameDayMorning), // voided excluded
+            Sale(id = "s4", totalKes = 8_000.0, voided = false, createdAt = twoDaysAgo) // old excluded
+        )
+        val ledger = listOf(
+            // POS auto-generated income row must not double-count retail sales
+            LedgerEntry(id = "l1", entryType = "income", amountKes = 3_500.0, referenceId = "s1", createdAt = sameDayMorning),
+            // Customer credit collection counts toward inflows
+            LedgerEntry(id = "l2", entryType = "receivable_payment", amountKes = 800.0, createdAt = sameDayMorning),
+            // COGS is non-cash accrual, excluded from cash outflows
+            LedgerEntry(id = "l3", entryType = "cogs", amountKes = 2_100.0, createdAt = sameDayMorning),
+            // Operational expense & supplier payment count toward outflows
+            LedgerEntry(id = "l4", entryType = "expense", amountKes = 1_500.0, createdAt = sameDayMorning),
+            LedgerEntry(id = "l5", entryType = "payable_payment", amountKes = 400.0, createdAt = null),
+            // Prior day expense excluded
+            LedgerEntry(id = "l6", entryType = "expense", amountKes = 9_999.0, createdAt = twoDaysAgo)
+        )
+
+        val summary = BusinessCalculations.calculateDailyCashFlow(
+            sales = sales,
+            ledgerEntries = ledger,
+            referenceTimeMillis = refMillis
+        )
+
+        assertEquals(4_700.0, summary.retailSalesKes, 0.01)
+        assertEquals(2, summary.salesCount)
+        assertEquals(800.0, summary.paymentsCollectedKes, 0.01)
+        assertEquals(1, summary.paymentsCount)
+        assertEquals(5_500.0, summary.totalInflowsKes, 0.01)
+        assertEquals(1_500.0, summary.operationalExpensesKes, 0.01)
+        assertEquals(400.0, summary.payableSettlementsKes, 0.01)
+        assertEquals(1_900.0, summary.totalOutflowsKes, 0.01)
+        assertEquals(2, summary.outflowsCount)
+        assertEquals(3_600.0, summary.netCashFlowKes, 0.01)
     }
 }

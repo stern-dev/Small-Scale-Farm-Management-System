@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -42,6 +43,7 @@ import com.example.domain.logic.FormatUtils
 import com.example.domain.model.Farm
 import com.example.domain.model.FarmMember
 import com.example.ui.components.CashflowChannelBar
+import com.example.ui.components.DailyCashFlowSummaryCard
 import com.example.ui.components.DepartmentPnlChart
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
@@ -72,6 +74,12 @@ fun DashboardScreen(
     val totalUsableEggs = snapshot.flocks.sumOf { it.totalEggsUsable }
     val activeCrops = snapshot.crops.filter { it.status == "planted" || it.status == "growing" }
     val (salesRev, _) = BusinessCalculations.calculateActiveSalesSummary(snapshot.sales)
+    val dailyCashFlow = remember(snapshot.sales, snapshot.ledgerEntries) {
+        BusinessCalculations.calculateDailyCashFlow(
+            sales = snapshot.sales,
+            ledgerEntries = snapshot.ledgerEntries
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -311,8 +319,14 @@ fun DashboardScreen(
             }
         }
 
-        // Real Analytics Charts (only shown with financial rights or inventory/sales visibility)
+        // Real Analytics & Daily Cash Flow (only shown with financial P&L rights)
         if (capabilities.canViewFinancials) {
+            item {
+                DailyCashFlowSummaryCard(
+                    summary = dailyCashFlow,
+                    onClick = onNavigateToFinance
+                )
+            }
             item {
                 CashflowChannelBar(wallets = snapshot.wallets)
             }

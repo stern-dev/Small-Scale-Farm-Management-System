@@ -10,8 +10,10 @@ import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Sale
 import com.example.domain.model.StockLocation
 import com.example.domain.model.Supplier
+import com.google.firebase.Timestamp
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.max
@@ -70,6 +72,19 @@ data class ConsolidatedPnl(
 ) {
     val netProfitKes: Double get() = totalRevenueKes - totalCogsKes - totalExpensesKes
 }
+
+data class DailyCashFlowSummary(
+    val retailSalesKes: Double,
+    val salesCount: Int,
+    val paymentsCollectedKes: Double,
+    val paymentsCount: Int,
+    val operationalExpensesKes: Double,
+    val payableSettlementsKes: Double,
+    val outflowsCount: Int,
+    val totalInflowsKes: Double,
+    val totalOutflowsKes: Double,
+    val netCashFlowKes: Double
+)
 
 object BusinessCalculations {
 
@@ -242,6 +257,65 @@ object BusinessCalculations {
         val revenue = roundCurrency(active.sumOf { it.totalKes })
         val cogs = roundCurrency(active.sumOf { it.cogsKes })
         return revenue to cogs
+    }
+
+    fun calculateDailyCashFlow(
+        sales: List<Sale>,
+        ledgerEntries: List<LedgerEntry>,
+        referenceTimeMillis: Long = System.currentTimeMillis()
+    ): DailyCashFlowSummary {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = referenceTimeMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dayStartMillis = cal.timeInMillis
+        cal.add(Calendar.DAY_OF_MONTH, 1)
+        val dayEndMillis = cal.timeInMillis
+
+        val todayActiveSales = sales.filter {
+            !it.voided && isSameLocalCalendarDay(it.createdAt, dayStartMillis, dayEndMillis)
+        }
+        val retailSalesKes = roundCurrency(todayActiveSales.sumOf { it.totalKes })
+
+        val todayLedger = ledgerEntries.filter {
+            isSameLocalCalendarDay(it.createdAt, dayStartMillis, dayEndMillis)
+        }
+        val todayPayments = todayLedger.filter { it.entryType == "receivable_payment" }
+        val paymentsCollectedKes = roundCurrency(todayPayments.sumOf { it.amountKes })
+
+        val todayExpenses = todayLedger.filter { it.entryType == "expense" }
+        val todayPayables = todayLedger.filter { it.entryType == "payable_payment" }
+        val operationalExpensesKes = roundCurrency(todayExpenses.sumOf { it.amountKes })
+        val payableSettlementsKes = roundCurrency(todayPayables.sumOf { it.amountKes })
+
+        val totalInflowsKes = roundCurrency(retailSalesKes + paymentsCollectedKes)
+        val totalOutflowsKes = roundCurrency(operationalExpensesKes + payableSettlementsKes)
+        val netCashFlowKes = roundCurrency(totalInflowsKes - totalOutflowsKes)
+
+        return DailyCashFlowSummary(
+            retailSalesKes = retailSalesKes,
+            salesCount = todayActiveSales.size,
+            paymentsCollectedKes = paymentsCollectedKes,
+            paymentsCount = todayPayments.size,
+            operationalExpensesKes = operationalExpensesKes,
+            payableSettlementsKes = payableSettlementsKes,
+            outflowsCount = todayExpenses.size + todayPayables.size,
+            totalInflowsKes = totalInflowsKes,
+            totalOutflowsKes = totalOutflowsKes,
+            netCashFlowKes = netCashFlowKes
+        )
+    }
+
+    private fun isSameLocalCalendarDay(
+        timestamp: Timestamp?,
+        dayStartMillis: Long,
+        dayEndMillis: Long
+    ): Boolean {
+        val millis = timestamp?.toDate()?.time ?: return true
+        return millis in dayStartMillis until dayEndMillis
     }
 
     fun roundCurrency(value: Double): Double = (value * 100.0).roundToLong() / 100.0

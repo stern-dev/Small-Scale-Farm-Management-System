@@ -41,6 +41,7 @@ import com.example.domain.model.InventoryItem
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Plot
+import com.example.domain.model.Sale
 import com.example.domain.model.StaffRole
 import com.example.domain.model.StockLocation
 import com.example.domain.model.StockMovement
@@ -540,8 +541,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Active Crops").assertIsDisplayed()
         composeRule.onNodeWithText("Retail Sales").assertDoesNotExist()
         composeRule.onNodeWithTag("dash_quick_pos").assertDoesNotExist()
+        composeRule.onNodeWithTag("dash_cash_flow_summary_card").assertDoesNotExist()
 
-        // Switch to Cashier -> sees Retail POS & Retail Shop Stock, NOT Poultry/Crops
+        // Switch to Cashier -> sees Retail POS & Retail Shop Stock, NOT Poultry/Crops or Cash Flow Summary
         activeMember = cashier
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("dash_quick_pos").assertIsDisplayed()
@@ -549,6 +551,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Retail Shop Stock").assertIsDisplayed()
         composeRule.onNodeWithText("Poultry Flocks").assertDoesNotExist()
         composeRule.onNodeWithText("Active Crops").assertDoesNotExist()
+        composeRule.onNodeWithTag("dash_cash_flow_summary_card").assertDoesNotExist()
     }
 
     @Test
@@ -1289,5 +1292,56 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("activity_log_restricted_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `dashboard renders live today cash flow summary for financial roles and opens finance ledger on tap`() {
+        val farm = Farm(id = "f1", name = "Nakuru Main", location = "Nakuru")
+        val owner = FarmMember(uid = "u-own", displayName = "Mary Owner", role = StaffRole.OWNER.wire)
+        val sales = listOf(
+            Sale(id = "s1", totalKes = 4_200.0, paymentMethod = PaymentMethod.MPESA.wire, voided = false),
+            Sale(id = "s2", totalKes = 800.0, paymentMethod = PaymentMethod.CASH.wire, voided = false)
+        )
+        val ledger = listOf(
+            LedgerEntry(id = "l1", entryType = "income", amountKes = 5_000.0, channel = PaymentMethod.MPESA.wire),
+            LedgerEntry(id = "l2", entryType = "receivable_payment", amountKes = 1_000.0, channel = PaymentMethod.CASH.wire),
+            LedgerEntry(id = "l3", entryType = "expense", amountKes = 1_750.0, channel = PaymentMethod.CASH.wire),
+            LedgerEntry(id = "l4", entryType = "cogs", amountKes = 2_200.0, channel = PaymentMethod.CASH.wire)
+        )
+        val snapshot = FarmOperationalSnapshot(
+            sales = sales,
+            ledgerEntries = ledger,
+            wallets = BusinessCalculations.calculateWalletBalances(ledger, emptyList(), emptyList(), emptyList()),
+            consolidatedPnl = BusinessCalculations.calculateConsolidatedPnl(ledger)
+        )
+        var navigatedToFinance = false
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                DashboardScreen(
+                    farm = farm,
+                    member = owner,
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.OWNER, farm),
+                    snapshot = snapshot,
+                    onNavigateToPos = {},
+                    onNavigateToPoultry = {},
+                    onNavigateToCrops = {},
+                    onNavigateToInventory = {},
+                    onNavigateToApprovals = {},
+                    onNavigateToTasks = {},
+                    onNavigateToFinance = { navigatedToFinance = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("dash_cash_flow_summary_card"))
+        composeRule.onNodeWithTag("dash_cash_flow_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("cash_flow_net_value", useUnmergedTree = true).assertTextContains("KES 4,250.00")
+        composeRule.onNodeWithTag("cash_flow_inflows_value", useUnmergedTree = true).assertTextContains("KES 6,000.00")
+        composeRule.onNodeWithTag("cash_flow_outflows_value", useUnmergedTree = true).assertTextContains("KES 1,750.00")
+
+        composeRule.onNodeWithTag("dash_cash_flow_summary_card").performClick()
+        assertTrue(navigatedToFinance)
     }
 }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -43,10 +45,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.logic.ConsolidatedPnl
+import com.example.domain.logic.DailyCashFlowSummary
 import com.example.domain.logic.FormatUtils
 import com.example.domain.logic.WalletBalances
 import com.example.ui.theme.AmberWarning
@@ -464,6 +468,198 @@ fun CashflowChannelBar(
                 ChannelMetric("Cash", wallets.cashKes, AmberWarning)
                 ChannelMetric("M-Pesa", wallets.mpesaKes, EmeraldPrimary)
                 ChannelMetric("Bank", wallets.bankKes, CobaltAccent)
+            }
+        }
+    }
+}
+
+@Composable
+fun DailyCashFlowSummaryCard(
+    summary: DailyCashFlowSummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val netPositive = summary.netCashFlowKes >= 0.0
+    val netColor = if (netPositive) EmeraldPrimary else CrimsonError
+    val combinedVolume = (summary.totalInflowsKes.coerceAtLeast(0.0) + summary.totalOutflowsKes.coerceAtLeast(0.0))
+
+    Card(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("dash_cash_flow_summary_card"),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        color = netColor.copy(alpha = 0.14f),
+                        shape = MaterialTheme.shapes.small
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = null,
+                            tint = netColor,
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Cash Flow Summary",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Retail sales & collections minus cash outflows",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatusPill("TODAY", CobaltAccent)
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Open finance ledger",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Net Daily Cash Flow",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = FormatUtils.formatKes(summary.netCashFlowKes),
+                    style = MonoTextStyle.copy(
+                        fontSize = MaterialTheme.typography.headlineSmall.fontSize,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = netColor,
+                    modifier = Modifier.testTag("cash_flow_net_value")
+                )
+            }
+
+            if (combinedVolume > 0.0) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                ) {
+                    val inflowW = ((summary.totalInflowsKes.coerceAtLeast(0.0) / combinedVolume).toFloat() * size.width)
+                    val outflowW = (size.width - inflowW).coerceAtLeast(0f)
+                    if (inflowW > 0f) {
+                        drawRoundRect(
+                            color = EmeraldPrimary,
+                            topLeft = Offset.Zero,
+                            size = Size(inflowW, size.height),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                    }
+                    if (outflowW > 0f) {
+                        drawRoundRect(
+                            color = CrimsonError,
+                            topLeft = Offset(inflowW, 0f),
+                            size = Size(outflowW, size.height),
+                            cornerRadius = CornerRadius(6f, 6f)
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "No retail sales, collections, or expenses logged yet today.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    LegendDot("Inflows (+)", EmeraldPrimary)
+                    Text(
+                        text = FormatUtils.formatKes(summary.totalInflowsKes),
+                        style = MonoTextStyle.copy(
+                            fontSize = MaterialTheme.typography.titleSmall.fontSize,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = EmeraldPrimary,
+                        modifier = Modifier.testTag("cash_flow_inflows_value")
+                    )
+                    val inflowParts = buildList {
+                        add("Sales ${FormatUtils.formatKes(summary.retailSalesKes)} (${summary.salesCount})")
+                        if (summary.paymentsCollectedKes > 0.0) {
+                            add("Pmts ${FormatUtils.formatKes(summary.paymentsCollectedKes)}")
+                        }
+                    }.joinToString(" • ")
+                    Text(
+                        text = inflowParts,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    LegendDot("Outflows (-)", CrimsonError)
+                    Text(
+                        text = FormatUtils.formatKes(summary.totalOutflowsKes),
+                        style = MonoTextStyle.copy(
+                            fontSize = MaterialTheme.typography.titleSmall.fontSize,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = CrimsonError,
+                        modifier = Modifier.testTag("cash_flow_outflows_value")
+                    )
+                    val outflowParts = buildList {
+                        add("Exp ${FormatUtils.formatKes(summary.operationalExpensesKes)}")
+                        if (summary.payableSettlementsKes > 0.0) {
+                            add("Pay ${FormatUtils.formatKes(summary.payableSettlementsKes)}")
+                        }
+                        add("${summary.outflowsCount} entry(s)")
+                    }.joinToString(" • ")
+                    Text(
+                        text = outflowParts,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
