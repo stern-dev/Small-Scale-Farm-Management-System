@@ -35,6 +35,7 @@ object ShellRoutes {
     const val MORE_FINANCE_PATTERN = "more_finance?tab={tab}"
     const val MORE_APPROVALS_PATTERN = "more_approvals?tab={tab}"
     const val MORE_ADMIN_PATTERN = "more_admin?tab={tab}"
+    const val MORE_ACTIVITY_LOG = "more_activity_log"
 
     fun farmOps(tab: Int = 0): String = "farm_ops?tab=$tab"
     fun moreFinance(tab: Int = 0): String = "more_finance?tab=$tab"
@@ -47,6 +48,7 @@ enum class MoreModuleKey {
     APPROVALS,
     TASKS,
     REPORTS_AUDIT,
+    ACTIVITY_LOG,
     TEAM_WORKSPACES
 }
 
@@ -98,6 +100,9 @@ object NavigationPolicy {
             if (capabilities.canExportReports || capabilities.canViewAuditLogs) {
                 add(MoreModuleKey.REPORTS_AUDIT)
             }
+            if (capabilities.canViewAuditLogs) {
+                add(MoreModuleKey.ACTIVITY_LOG)
+            }
             add(MoreModuleKey.TEAM_WORKSPACES)
         }
     }
@@ -132,6 +137,7 @@ object NavigationPolicy {
             routePattern == ShellRoutes.MORE_HUB -> true
             routePattern.startsWith("more_approvals") -> true
             routePattern.startsWith("more_finance") -> canAccessFinanceOrContacts(capabilities)
+            routePattern == ShellRoutes.MORE_ACTIVITY_LOG -> capabilities.canViewAuditLogs
             routePattern.startsWith("more_admin") -> {
                 if (tabArg == 2) true
                 else capabilities.canExportReports || capabilities.canViewAuditLogs
@@ -156,6 +162,7 @@ object NavigationPolicy {
             routePattern?.startsWith("more_finance") == true ->
                 if (capabilities.canViewFinancials) "Finance & Contacts" else "Customer Contacts"
             routePattern?.startsWith("more_approvals") == true -> "Approvals & Tasks"
+            routePattern == ShellRoutes.MORE_ACTIVITY_LOG -> "Activity Log"
             routePattern?.startsWith("more_admin") == true ->
                 if (tabArg == 2 || (!capabilities.canExportReports && !capabilities.canViewAuditLogs)) {
                     "Team & Workspaces"

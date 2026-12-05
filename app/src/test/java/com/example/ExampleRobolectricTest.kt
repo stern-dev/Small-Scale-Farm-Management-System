@@ -25,6 +25,7 @@ import com.example.domain.logic.RolePolicy
 import com.example.domain.model.ApprovalRequest
 import com.example.domain.model.ApprovalStatus
 import com.example.domain.model.ApprovalType
+import com.example.domain.model.AuditLog
 import com.example.domain.model.BirdType
 import com.example.domain.model.CropActivity
 import com.example.domain.model.CropCycle
@@ -42,6 +43,8 @@ import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Plot
 import com.example.domain.model.StaffRole
 import com.example.domain.model.StockLocation
+import com.example.domain.model.StockMovement
+import com.example.domain.model.StockTransfer
 import com.example.domain.model.TransferReason
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -51,7 +54,9 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.performTextReplacement
 import com.example.domain.model.PoultryLog
 import com.example.ui.MamaFarmModuleScaffold
+import com.example.ui.navigation.MoreHubScreen
 import com.example.ui.screens.ActiveRbacSummaryCard
+import com.example.ui.screens.AuditTrailContent
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BirdHarvestDialog
 import com.example.ui.screens.CropHarvestDialog
@@ -62,10 +67,12 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.EditManagerLimitsDialog
 import com.example.ui.screens.EggCollectionDialog
 import com.example.ui.screens.FeedIssueDialog
+import com.example.ui.screens.InventoryManagementContent
 import com.example.ui.screens.ManagerLimitsPolicyCard
 import com.example.ui.screens.MortalityHealthDialog
 import com.example.ui.screens.PoultryManagementContent
 import com.example.ui.screens.PreRegisterStaffDialog
+import com.example.ui.screens.StockTransferDialog
 import com.example.ui.screens.WorkspaceSetupScreen
 import com.example.ui.theme.MamaFarmTheme
 import com.example.ui.viewmodel.FarmDataUiState
@@ -609,11 +616,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nav_pos").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_more").assertIsDisplayed()
 
-        // Cashier opens More Hub -> Finance Contacts link opens Contacts, Reports card hidden
+        // Cashier opens More Hub -> Finance Contacts link opens Contacts, Reports & Activity Log hidden
         composeRule.onNodeWithTag("nav_more").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("hub_finance_card").assertIsDisplayed()
         composeRule.onNodeWithTag("hub_reports_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("hub_activity_log_card").assertDoesNotExist()
 
         // Top-bar account menu switches farm and triggers sign out
         composeRule.onNodeWithTag("top_account_menu_button").assertIsDisplayed().performClick()
@@ -974,5 +982,312 @@ class ExampleRobolectricTest {
         assertEquals(StockLocation.POULTRY, capturedDest)
         assertEquals(20.0, capturedQty, 0.01)
         assertEquals(TransferReason.CROP_TO_POULTRY_FEED, capturedReason)
+    }
+
+    @Test
+    fun `inventory screen displays department summaries low stock banner store filter and audit tabs`() {
+        val eggItem = InventoryItem(
+            id = "sku-egg",
+            sku = "EGG-01",
+            name = "Layer Eggs",
+            category = InventoryCategory.EGGS.wire,
+            unit = "trays",
+            poultryQty = 12.0,
+            retailQty = 8.0,
+            totalQty = 20.0,
+            avgUnitCostKes = 300.0,
+            retailPriceKes = 420.0,
+            reorderThreshold = 5.0
+        )
+        val feedItem = InventoryItem(
+            id = "sku-feed",
+            sku = "FD-01",
+            name = "Layers Mash",
+            category = InventoryCategory.FEED.wire,
+            unit = "bags",
+            centralStoreQty = 3.0,
+            totalQty = 3.0,
+            avgUnitCostKes = 2_800.0,
+            reorderThreshold = 5.0
+        )
+        val transfer = StockTransfer(
+            id = "tr-1",
+            itemId = "sku-egg",
+            itemName = "Layer Eggs",
+            sourceDepartment = StockLocation.POULTRY.wire,
+            destinationDepartment = StockLocation.RETAIL_SHOP.wire,
+            transferReason = TransferReason.RESTOCK.wire,
+            quantity = 8.0,
+            notes = "Morning retail restock"
+        )
+        val movementOut = StockMovement(
+            id = "mv-1",
+            itemId = "sku-egg",
+            itemName = "Layer Eggs",
+            movementType = "transfer",
+            department = StockLocation.POULTRY.wire,
+            quantityDelta = -8.0,
+            notes = "Dispatched to Retail"
+        )
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                InventoryManagementContent(
+                    inventory = listOf(eggItem, feedItem),
+                    lowStockItems = listOf(feedItem),
+                    stockTransfers = listOf(transfer),
+                    stockMovements = listOf(movementOut),
+                    totalValuationKes = 14_400.0,
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.MANAGER),
+                    isSubmitting = false,
+                    onCreateSku = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onTransferStock = { _, _, _, _, _, _ -> },
+                    onRequestAdjustment = { _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Stock Levels view: top transfer button, low stock banner, department cards
+        composeRule.onNodeWithTag("inventory_top_transfer_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("inventory_low_stock_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("inventory_dept_summary_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("inventory_store_card_poultry").assertIsDisplayed()
+
+        // Clicking Poultry store card filters list down to Poultry-held Layer Eggs only
+        composeRule.onNodeWithTag("inventory_store_card_poultry").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inventory_stock_list").performScrollToNode(hasTestTag("inventory_sku_card_sku-egg"))
+        composeRule.onNodeWithTag("inventory_sku_card_sku-egg").assertIsDisplayed()
+        composeRule.onNodeWithTag("inventory_sku_card_sku-feed").assertDoesNotExist()
+
+        // Transfers tab shows + Transfer Stock & dispatch card
+        composeRule.onNodeWithTag("inventory_tab_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inventory_transfers_list").performScrollToNode(hasTestTag("inventory_transfer_card_tr-1"))
+        composeRule.onNodeWithTag("inventory_transfer_card_tr-1").assertIsDisplayed()
+
+        // Movements tab renders signed negative quantity delta cleanly (-8)
+        composeRule.onNodeWithTag("inventory_tab_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("inventory_movements_list").performScrollToNode(hasTestTag("inventory_movement_card_mv-1"))
+        composeRule.onNodeWithTag("inventory_movement_card_mv-1").assertIsDisplayed()
+        composeRule.onNodeWithText("-8").assertIsDisplayed()
+    }
+
+    @Test
+    fun `stock transfer dialog supports top level sku picking crop feed reason and validation`() {
+        val maize = InventoryItem(
+            id = "sku-maize",
+            sku = "MZ-01",
+            name = "Homegrown Maize",
+            category = InventoryCategory.CROP_PRODUCE.wire,
+            unit = "kg",
+            cropQty = 90.0,
+            totalQty = 90.0
+        )
+        var capturedItemId = ""
+        var capturedSrc: StockLocation? = null
+        var capturedDst: StockLocation? = null
+        var capturedQty = 0.0
+        var capturedReason: TransferReason? = null
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                StockTransferDialog(
+                    inventory = listOf(maize),
+                    initialItem = null,
+                    initialSourceLocation = StockLocation.CROPS,
+                    isSubmitting = false,
+                    onDismiss = {},
+                    onSubmit = { item, src, dst, qty, reason, _ ->
+                        capturedItemId = item.id
+                        capturedSrc = src
+                        capturedDst = dst
+                        capturedQty = qty
+                        capturedReason = reason
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch destination to Poultry Unit -> defaults Transfer Reason to Crop -> Poultry Feed
+        composeRule.onNodeWithText("To Store").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Poultry Unit (0 kg)").performClick()
+        composeRule.waitForIdle()
+
+        // Over-transfer disabled, valid transfer enables and shows projection preview
+        composeRule.onNodeWithTag("transfer_qty_input").performScrollTo().performTextInput("120")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transfer_exceeds_error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("transfer_submit_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("transfer_qty_input").performTextReplacement("25")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("transfer_projection_preview").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("transfer_submit_button").assertIsEnabled().performClick()
+
+        assertEquals("sku-maize", capturedItemId)
+        assertEquals(StockLocation.CROPS, capturedSrc)
+        assertEquals(StockLocation.POULTRY, capturedDst)
+        assertEquals(25.0, capturedQty, 0.01)
+        assertEquals(TransferReason.CROP_TO_POULTRY_FEED, capturedReason)
+    }
+
+    @Test
+    fun `activity log supports department entity actor filters detail inspection sheet and pdf export`() {
+        val logPoultry = AuditLog(
+            id = "log-1",
+            actorUid = "uid-jane",
+            actorName = "Jane Supervisor",
+            actorRole = StaffRole.SUPERVISOR.wire,
+            department = Department.POULTRY.wire,
+            action = "EGG_COLLECTION",
+            entityType = "Flock",
+            entityId = "flock-101",
+            summary = "Logged 180 usable eggs from Layers A"
+        )
+        val logCrop = AuditLog(
+            id = "log-2",
+            actorUid = "uid-jane",
+            actorName = "Jane Supervisor",
+            actorRole = StaffRole.SUPERVISOR.wire,
+            department = Department.CROPS.wire,
+            action = "STAGE_UPDATED",
+            entityType = "CropCycle",
+            entityId = "crop-202",
+            summary = "Updated Sukuma Wiki stage to Growing"
+        )
+        val logShop = AuditLog(
+            id = "log-3",
+            actorUid = "uid-peter",
+            actorName = "Peter Cashier",
+            actorRole = StaffRole.CASHIER.wire,
+            department = Department.RETAIL_SHOP.wire,
+            action = "POS_SALE",
+            entityType = "Sale",
+            entityId = "sale-303",
+            summary = "Sold 4 trays of Layer Eggs via M-Pesa"
+        )
+
+        composeRule.setContent {
+            MamaFarmTheme {
+                AuditTrailContent(
+                    farmName = "Nakuru Main",
+                    auditLogs = listOf(logPoultry, logCrop, logShop),
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.OWNER),
+                    onExportMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Summary strip & filtered CSV/PDF export actions visible
+        composeRule.onNodeWithTag("activity_summary_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_export_bar"))
+        composeRule.onNodeWithTag("activity_export_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_export_csv_button").assertIsEnabled()
+        composeRule.onNodeWithTag("activity_export_pdf_button").assertIsEnabled()
+        composeRule.onNodeWithTag("activity_share_pdf_button").assertIsEnabled()
+
+        // Filter by Crops department
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_dept_chip_crops"))
+        composeRule.onNodeWithTag("activity_dept_chip_crops").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_log_card_log-2"))
+        composeRule.onNodeWithTag("activity_log_card_log-2").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_log_card_log-1").assertDoesNotExist()
+        composeRule.onNodeWithTag("activity_log_card_log-3").assertDoesNotExist()
+
+        // Clear filters -> all 3 back, then filter by Entity Type = Sale
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_clear_filters_button"))
+        composeRule.onNodeWithTag("activity_clear_filters_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_entity_chip_Sale"))
+        composeRule.onNodeWithTag("activity_entity_chip_Sale").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_log_card_log-3"))
+        composeRule.onNodeWithTag("activity_log_card_log-3").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_log_card_log-1").assertDoesNotExist()
+
+        // Clear filters -> filter by Staff Actor = Jane Supervisor, then tap log-1 to open inspection sheet
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_clear_filters_button"))
+        composeRule.onNodeWithTag("activity_clear_filters_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_actor_chip_uid-jane"))
+        composeRule.onNodeWithTag("activity_actor_chip_uid-jane").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_list").performScrollToNode(hasTestTag("activity_log_card_log-1"))
+        composeRule.onNodeWithTag("activity_log_card_log-1").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("activity_detail_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Audit Record Inspection").assertIsDisplayed()
+        composeRule.onNodeWithText("uid-jane").assertIsDisplayed()
+        composeRule.onNodeWithText("flock-101").assertIsDisplayed()
+        composeRule.onNodeWithTag("activity_detail_close_button").performClick()
+        composeRule.waitForIdle()
+
+        // Verify filtered PDF audit report lines format matched events cleanly
+        val pdfLines = ReportExportService.buildAuditReportLines(
+            farmName = "Nakuru Main",
+            logs = listOf(logPoultry, logCrop),
+            filterDescription = "Actor: Jane Supervisor"
+        )
+        val joined = pdfLines.joinToString("\n")
+        assertTrue(joined.contains("Filters: Actor: Jane Supervisor"))
+        assertTrue(joined.contains("Total Matched Events: 2"))
+        assertTrue(joined.contains("EGG_COLLECTION"))
+        assertTrue(joined.contains("STAGE_UPDATED"))
+        assertFalse(joined.contains("sale-303"))
+    }
+
+    @Test
+    fun `more hub exposes dedicated activity log card for authorized roles and restricts unauthorized roles`() {
+        var openedActivityLog = false
+        val sampleLog = AuditLog(
+            id = "log-9",
+            actorUid = "u1",
+            actorName = "Owner",
+            department = Department.POULTRY.wire,
+            action = "FLOCK_CREATED",
+            entityType = "Flock",
+            entityId = "f9",
+            summary = "Registered Layers C"
+        )
+        composeRule.setContent {
+            MamaFarmTheme {
+                MoreHubScreen(
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.ACCOUNTANT),
+                    snapshot = FarmOperationalSnapshot(auditLogs = listOf(sampleLog)),
+                    onOpenFinance = {},
+                    onOpenApprovalsTasks = {},
+                    onOpenReportsAdmin = {},
+                    onOpenActivityLog = { openedActivityLog = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("hub_activity_log_card"))
+        composeRule.onNodeWithTag("hub_activity_log_card").assertIsDisplayed().performClick()
+        assertTrue(openedActivityLog)
+    }
+
+    @Test
+    fun `activity log shows restricted message for non-audit roles`() {
+        composeRule.setContent {
+            MamaFarmTheme {
+                AuditTrailContent(
+                    farmName = "Nakuru Main",
+                    auditLogs = emptyList(),
+                    capabilities = RolePolicy.capabilitiesFor(StaffRole.SUPERVISOR),
+                    onExportMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("activity_log_restricted_card").assertIsDisplayed()
     }
 }

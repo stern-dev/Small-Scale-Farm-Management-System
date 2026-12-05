@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Approval
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TaskAlt
@@ -186,7 +187,8 @@ fun MoreHubScreen(
     snapshot: FarmOperationalSnapshot,
     onOpenFinance: (Int) -> Unit,
     onOpenApprovalsTasks: (Int) -> Unit,
-    onOpenReportsAdmin: (Int) -> Unit
+    onOpenReportsAdmin: (Int) -> Unit,
+    onOpenActivityLog: () -> Unit = {}
 ) {
     val visibleModules = remember(capabilities) {
         NavigationPolicy.visibleMoreModules(capabilities)
@@ -269,6 +271,18 @@ fun MoreHubScreen(
                         badgeColor = CobaltAccent,
                         testTag = "hub_reports_card",
                         onClick = { onOpenReportsAdmin(0) }
+                    )
+                }
+
+                MoreModuleKey.ACTIVITY_LOG -> item(key = "hub_activity_log") {
+                    HubNavCard(
+                        title = "Activity Log",
+                        subtitle = "System-wide compliance ledger across Poultry, Crops, Shop & Finance with CSV/PDF export",
+                        icon = Icons.Default.History,
+                        badge = if (snapshot.auditLogs.isNotEmpty()) "${snapshot.auditLogs.size} events" else null,
+                        badgeColor = CobaltAccent,
+                        testTag = "hub_activity_log_card",
+                        onClick = onOpenActivityLog
                     )
                 }
 

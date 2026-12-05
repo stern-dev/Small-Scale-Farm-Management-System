@@ -8,6 +8,7 @@ import com.example.domain.model.InventoryItem
 import com.example.domain.model.LedgerEntry
 import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Sale
+import com.example.domain.model.StockLocation
 import com.example.domain.model.Supplier
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -53,6 +54,13 @@ data class DepartmentPnl(
 ) {
     val netProfitKes: Double get() = revenueKes - cogsKes - expensesKes
 }
+
+data class StoreStockSummary(
+    val location: StockLocation,
+    val stockedSkuCount: Int,
+    val totalUnits: Double,
+    val valuationKes: Double
+)
 
 data class ConsolidatedPnl(
     val departments: List<DepartmentPnl>,
@@ -151,6 +159,25 @@ object BusinessCalculations {
                     .sumOf { it.totalQty * it.avgUnitCostKes }
             )
         }
+
+    fun calculateStoreStockSummaries(items: List<InventoryItem>): List<StoreStockSummary> =
+        StockLocation.entries.map { loc ->
+            val stocked = items.filter { it.qtyIn(loc) > 0.0 }
+            val units = roundCurrency(stocked.sumOf { it.qtyIn(loc) })
+            val valuation = roundCurrency(stocked.sumOf { it.qtyIn(loc) * it.avgUnitCostKes })
+            StoreStockSummary(
+                location = loc,
+                stockedSkuCount = stocked.size,
+                totalUnits = units,
+                valuationKes = valuation
+            )
+        }
+
+    fun highestStockLocationFor(item: InventoryItem): StockLocation =
+        StockLocation.entries
+            .maxByOrNull { item.qtyIn(it) }
+            ?.takeIf { item.qtyIn(it) > 0.0 }
+            ?: StockLocation.CENTRAL_STORE
 
     fun calculateWalletBalances(
         ledgerEntries: List<LedgerEntry>,

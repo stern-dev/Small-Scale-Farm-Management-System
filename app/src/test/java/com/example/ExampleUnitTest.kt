@@ -11,6 +11,7 @@ import com.example.domain.logic.RolePolicy
 import com.example.domain.logic.RootSessionRoute
 import com.example.domain.logic.ShellRoutes
 import com.example.domain.logic.TopSection
+import com.example.domain.model.AuditLog
 import com.example.domain.model.CropCycle
 import com.example.domain.model.CropStage
 import com.example.domain.model.Customer
@@ -25,8 +26,13 @@ import com.example.domain.model.PaymentMethod
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleLineItem
 import com.example.domain.model.StaffRole
+import com.example.domain.model.StockLocation
 import com.example.domain.model.Supplier
 import com.example.domain.model.TransferReason
+import com.example.ui.screens.AuditActorOption
+import com.example.ui.screens.buildAuditFilterDescription
+import com.example.ui.screens.filterAuditLogs
+import com.example.ui.screens.formatAuditEntityLabel
 import com.example.ui.viewmodel.WorkspaceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -441,6 +447,19 @@ class ExampleUnitTest {
         assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.POS, 0, accountant))
         assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.FARM_OPS_PATTERN, 0, accountant))
         assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ADMIN_PATTERN, 0, accountant))
+
+        // Activity Log dedicated route & module card gated by canViewAuditLogs
+        assertTrue(NavigationPolicy.visibleMoreModules(owner).contains(MoreModuleKey.ACTIVITY_LOG))
+        assertTrue(NavigationPolicy.visibleMoreModules(manager).contains(MoreModuleKey.ACTIVITY_LOG))
+        assertTrue(NavigationPolicy.visibleMoreModules(accountant).contains(MoreModuleKey.ACTIVITY_LOG))
+        assertFalse(NavigationPolicy.visibleMoreModules(supervisor).contains(MoreModuleKey.ACTIVITY_LOG))
+        assertFalse(NavigationPolicy.visibleMoreModules(cashier).contains(MoreModuleKey.ACTIVITY_LOG))
+
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ACTIVITY_LOG, 0, owner))
+        assertTrue(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ACTIVITY_LOG, 0, accountant))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ACTIVITY_LOG, 0, supervisor))
+        assertFalse(NavigationPolicy.isShellRouteAllowed(ShellRoutes.MORE_ACTIVITY_LOG, 0, cashier))
+        assertEquals("Activity Log", NavigationPolicy.titleForRoute(ShellRoutes.MORE_ACTIVITY_LOG, 0, owner))
     }
 
     @Test
@@ -479,5 +498,112 @@ class ExampleUnitTest {
             status = CropStage.HARVESTED.wire
         )
         assertEquals(40.0, BusinessCalculations.cropCostPerUsableUnit(crop), 0.01)
+    }
+
+    @Test
+    fun `store stock summaries compute department counts valuations and highest stock store accurately`() {
+        val eggs = InventoryItem(
+            id = "e1",
+            name = "Layer Eggs",
+            unit = "trays",
+            poultryQty = 10.0,
+            retailQty = 4.0,
+            totalQty = 14.0,
+            avgUnitCostKes = 300.0
+        )
+        val maize = InventoryItem(
+            id = "m1",
+            name = "Dry Maize",
+            unit = "kg",
+            centralStoreQty = 20.0,
+            cropQty = 80.0,
+            totalQty = 100.0,
+            avgUnitCostKes = 50.0
+        )
+        val summaries = BusinessCalculations.calculateStoreStockSummaries(listOf(eggs, maize))
+            .associateBy { it.location }
+
+        assertEquals(1, summaries[StockLocation.CENTRAL_STORE]?.stockedSkuCount)
+        assertEquals(1_000.0, summaries[StockLocation.CENTRAL_STORE]?.valuationKes ?: 0.0, 0.01)
+
+        assertEquals(1, summaries[StockLocation.POULTRY]?.stockedSkuCount)
+        assertEquals(3_000.0, summaries[StockLocation.POULTRY]?.valuationKes ?: 0.0, 0.01)
+
+        assertEquals(1, summaries[StockLocation.CROPS]?.stockedSkuCount)
+        assertEquals(4_000.0, summaries[StockLocation.CROPS]?.valuationKes ?: 0.0, 0.01)
+
+        assertEquals(1, summaries[StockLocation.RETAIL_SHOP]?.stockedSkuCount)
+        assertEquals(1_200.0, summaries[StockLocation.RETAIL_SHOP]?.valuationKes ?: 0.0, 0.01)
+
+        assertEquals(StockLocation.POULTRY, BusinessCalculations.highestStockLocationFor(eggs))
+        assertEquals(StockLocation.CROPS, BusinessCalculations.highestStockLocationFor(maize))
+        assertEquals(StockLocation.CENTRAL_STORE, BusinessCalculations.highestStockLocationFor(InventoryItem(id = "z")))
+    }
+
+    @Test
+    fun `activity log filtering and compliance csv export honor department entity actor and query filters`() {
+        val log1 = AuditLog(
+            id = "a1",
+            actorUid = "u-jane",
+            actorName = "Jane Supervisor",
+            actorRole = StaffRole.SUPERVISOR.wire,
+            department = Department.POULTRY.wire,
+            action = "EGG_COLLECTION",
+            entityType = "Flock",
+            entityId = "fl-1",
+            summary = "Collected 120 usable eggs from Layers House 1"
+        )
+        val log2 = AuditLog(
+            id = "a2",
+            actorUid = "u-jane",
+            actorName = "Jane Supervisor",
+            actorRole = StaffRole.SUPERVISOR.wire,
+            department = Department.CROPS.wire,
+            action = "CROP_HARVEST",
+            entityType = "CropCycle",
+            entityId = "cr-9",
+            summary = "Harvested 80 kg Grade A sukuma from Block B"
+        )
+        val log3 = AuditLog(
+            id = "a3",
+            actorUid = "u-peter",
+            actorName = "Peter Cashier",
+            actorRole = StaffRole.CASHIER.wire,
+            department = Department.RETAIL_SHOP.wire,
+            action = "POS_SALE",
+            entityType = "Sale",
+            entityId = "sl-44",
+            summary = "Completed retail receipt MF-1002 via M-Pesa"
+        )
+        val all = listOf(log1, log2, log3)
+        val actors = listOf(
+            AuditActorOption("u-jane", "Jane Supervisor", "Supervisor"),
+            AuditActorOption("u-peter", "Peter Cashier", "Shop Cashier")
+        )
+
+        assertEquals(listOf(log2), filterAuditLogs(all, "", Department.CROPS, null, null))
+        assertEquals(listOf(log3), filterAuditLogs(all, "", null, "Sale", null))
+        assertEquals(listOf(log1, log2), filterAuditLogs(all, "", null, null, "u-jane"))
+        assertEquals(listOf(log1), filterAuditLogs(all, "Layers", null, null, "u-jane"))
+        assertEquals("Crop Cycle", formatAuditEntityLabel("CropCycle"))
+
+        val desc = buildAuditFilterDescription(
+            query = "Layers",
+            department = Department.POULTRY,
+            entityType = "Flock",
+            actorOptions = actors,
+            selectedActorKey = "u-jane"
+        )
+        assertTrue(desc.contains("Dept: Poultry"))
+        assertTrue(desc.contains("Entity: Flock"))
+        assertTrue(desc.contains("Actor: Jane Supervisor"))
+
+        val csv = ReportExportService.generateAuditCsv("Nakuru Main", listOf(log1), desc)
+        assertTrue(csv.contains("# MamaFarm Compliance Activity Log — Nakuru Main"))
+        assertTrue(csv.contains("# Filters: $desc"))
+        assertTrue(csv.contains("# Total Matched Events: 1"))
+        assertTrue(csv.contains("\"EGG_COLLECTION\""))
+        assertTrue(csv.contains("\"Jane Supervisor\""))
+        assertFalse(csv.contains("MF-1002"))
     }
 }

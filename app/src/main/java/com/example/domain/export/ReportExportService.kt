@@ -12,12 +12,15 @@ import com.example.domain.logic.BusinessCalculations
 import com.example.domain.logic.ConsolidatedPnl
 import com.example.domain.logic.FormatUtils
 import com.example.domain.logic.WalletBalances
+import com.example.domain.model.AuditLog
 import com.example.domain.model.CropCycle
 import com.example.domain.model.Customer
+import com.example.domain.model.Department
 import com.example.domain.model.Flock
 import com.example.domain.model.InventoryItem
 import com.example.domain.model.Sale
 import com.example.domain.model.SaleLineItem
+import com.example.domain.model.StaffRole
 import com.example.domain.model.Supplier
 import java.io.File
 import java.io.OutputStream
@@ -117,6 +120,88 @@ object ReportExportService {
     ) {
         val lines = buildReportLines(kind, farmName, pnl, wallets, inventory, sales, flocks, crops, customers, suppliers)
         writeLinesToPdf(output, "MamaFarm — ${kind.title}", lines)
+    }
+
+    fun generateAuditCsv(
+        farmName: String,
+        logs: List<AuditLog>,
+        filterDescription: String
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("# MamaFarm Compliance Activity Log — $farmName")
+        sb.appendLine("# Generated: ${FormatUtils.formatDateTime(System.currentTimeMillis())}")
+        sb.appendLine("# Filters: $filterDescription")
+        sb.appendLine("# Total Matched Events: ${logs.size}")
+        sb.appendLine("Timestamp,Department,Action,Entity_Type,Entity_ID,Actor_Name,Actor_Role,Actor_UID,Audit_Log_ID,Summary")
+        logs.forEach { log ->
+            val ts = log.createdAt?.toDate()?.time?.let { FormatUtils.formatDateTime(it) } ?: "Pending"
+            val dept = Department.fromWire(log.department).label
+            val role = StaffRole.fromWire(log.actorRole).label
+            sb.appendLine(
+                listOf(
+                    csvEsc(ts),
+                    csvEsc(dept),
+                    csvEsc(log.action),
+                    csvEsc(log.entityType),
+                    csvEsc(log.entityId),
+                    csvEsc(log.actorName),
+                    csvEsc(role),
+                    csvEsc(log.actorUid),
+                    csvEsc(log.id),
+                    csvEsc(log.summary)
+                ).joinToString(",")
+            )
+        }
+        return sb.toString()
+    }
+
+    fun writeAuditPdf(
+        output: OutputStream,
+        farmName: String,
+        logs: List<AuditLog>,
+        filterDescription: String
+    ) {
+        val lines = buildAuditReportLines(farmName, logs, filterDescription)
+        writeLinesToPdf(output, "MamaFarm — Compliance Activity Log", lines)
+    }
+
+    fun buildAuditReportLines(
+        farmName: String,
+        logs: List<AuditLog>,
+        filterDescription: String
+    ): List<String> = buildList {
+        add("Workspace: $farmName")
+        add("Generated: ${FormatUtils.formatDateTime(System.currentTimeMillis())}")
+        wrapLine("Filters: $filterDescription", 88).forEach { add(it) }
+        add("Total Matched Events: ${logs.size}")
+        add("------------------------------------------------------------------------")
+        if (logs.isEmpty()) {
+            add("No compliance audit events matched the selected filters.")
+        } else {
+            logs.forEach { log ->
+                val ts = log.createdAt?.toDate()?.time?.let { FormatUtils.formatDateTime(it) } ?: "Pending"
+                val dept = Department.fromWire(log.department).label
+                val role = StaffRole.fromWire(log.actorRole).label
+                val entityRef = if (log.entityId.isNotBlank()) "${log.entityType} #${log.entityId}" else log.entityType
+                wrapLine("[$ts] $dept | ${log.action} ($entityRef)", 88).forEach { add(it) }
+                wrapLine("  Actor: ${log.actorName.ifBlank { "System" }} ($role) [UID: ${log.actorUid.ifBlank { "N/A" }}]", 88).forEach { add(it) }
+                wrapLine("  Summary: ${log.summary}", 88).forEach { add(it) }
+                add("")
+            }
+        }
+    }
+
+    private fun wrapLine(text: String, maxChars: Int): List<String> {
+        if (text.length <= maxChars) return listOf(text)
+        val result = mutableListOf<String>()
+        var remaining = text
+        while (remaining.length > maxChars) {
+            val breakIdx = remaining.lastIndexOf(' ', maxChars).takeIf { it > 0 } ?: maxChars
+            result.add(remaining.substring(0, breakIdx).trimEnd())
+            remaining = "  " + remaining.substring(breakIdx).trimStart()
+        }
+        if (remaining.isNotBlank()) result.add(remaining)
+        return result
     }
 
     fun buildReceiptLines(

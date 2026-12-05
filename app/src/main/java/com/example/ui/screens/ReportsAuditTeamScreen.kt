@@ -19,11 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddBusiness
 import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -109,7 +107,12 @@ fun ReportsAuditTeamScreen(
         }
         when (activeTab) {
             0 -> ReportsExportTab(farm, capabilities, snapshot, onExportMessage)
-            1 -> AuditLogsTab(capabilities, snapshot)
+            1 -> AuditTrailContent(
+                farmName = farm.name,
+                auditLogs = snapshot.auditLogs,
+                capabilities = capabilities,
+                onExportMessage = onExportMessage
+            )
             2 -> TeamWorkspaceTab(
                 farm = farm,
                 farms = farms,
@@ -333,89 +336,6 @@ private fun ReportsExportTab(
                             }
                         }
                     }
-                }
-            }
-        }
-        item { Spacer(Modifier.height(16.dp)) }
-    }
-}
-
-@Composable
-private fun AuditLogsTab(
-    capabilities: RoleCapabilities,
-    snapshot: FarmOperationalSnapshot
-) {
-    if (!capabilities.canViewAuditLogs) {
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            EmptyStateCard(
-                icon = Icons.Default.Description,
-                title = "Audit Trail Restricted",
-                description = "Full system audit logs are visible to Owners, Farm Managers, and Accountants."
-            )
-        }
-        return
-    }
-
-    var search by remember { mutableStateOf("") }
-    var deptFilter by remember { mutableStateOf<Department?>(null) }
-
-    val filtered = remember(snapshot.auditLogs, search, deptFilter) {
-        snapshot.auditLogs.filter { log ->
-            val deptOk = deptFilter == null || log.department == deptFilter?.wire
-            val searchOk = search.isBlank() ||
-                log.summary.contains(search, ignoreCase = true) ||
-                log.action.contains(search, ignoreCase = true) ||
-                log.actorName.contains(search, ignoreCase = true)
-            deptOk && searchOk
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item {
-            Spacer(Modifier.height(6.dp))
-            SectionHeader(title = "Immutable Audit Trail", subtitle = "${filtered.size} recorded event(s)")
-        }
-        item {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                label = { Text("Search action, actor, or summary") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        item {
-            FilterChipRow(
-                items = listOf<Department?>(null) + Department.entries,
-                selected = deptFilter,
-                label = { it?.label ?: "All" },
-                onSelect = { deptFilter = it }
-            )
-        }
-        items(filtered.take(80), key = { it.id }) { log ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatusPill(log.action, CobaltAccent)
-                        Text(
-                            log.createdAt?.toDate()?.time?.let { FormatUtils.formatDateTime(it) } ?: "Just now",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(log.summary, style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "${log.actorName} (${StaffRole.fromWire(log.actorRole).label}) • ${Department.fromWire(log.department).label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }

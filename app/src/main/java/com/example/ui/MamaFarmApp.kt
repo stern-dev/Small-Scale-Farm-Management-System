@@ -80,6 +80,7 @@ import com.example.domain.model.FarmMember
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.navigation.AccountWorkspaceMenu
 import com.example.ui.navigation.MoreHubScreen
+import com.example.ui.screens.ActivityLogScreen
 import com.example.ui.screens.ApprovalsTasksScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
@@ -442,6 +443,16 @@ private fun MamaFarmShell(
                 },
                 onSignOut = onSignOut
             )
+        },
+        activityLogScreen = { snapshot ->
+            ActivityLogScreen(
+                farm = farm,
+                capabilities = capabilities,
+                snapshot = snapshot,
+                onExportMessage = { msg ->
+                    shellScope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            )
         }
     )
 }
@@ -464,7 +475,8 @@ fun MamaFarmModuleScaffold(
     inventoryScreen: @Composable (FarmOperationalSnapshot) -> Unit,
     financeScreen: @Composable (FarmOperationalSnapshot, initialTab: Int) -> Unit,
     approvalsScreen: @Composable (FarmOperationalSnapshot, initialTab: Int) -> Unit,
-    adminScreen: @Composable (FarmOperationalSnapshot, initialTab: Int) -> Unit
+    adminScreen: @Composable (FarmOperationalSnapshot, initialTab: Int) -> Unit,
+    activityLogScreen: @Composable (FarmOperationalSnapshot) -> Unit = {}
 ) {
     val shellNavController = rememberNavController()
     val navBackStackEntry by shellNavController.currentBackStackEntryAsState()
@@ -721,8 +733,12 @@ fun MamaFarmModuleScaffold(
                                         snapshot = data,
                                         onOpenFinance = { tab -> navigateFromHub(ShellRoutes.moreFinance(tab)) },
                                         onOpenApprovalsTasks = { tab -> navigateFromHub(ShellRoutes.moreApprovals(tab)) },
-                                        onOpenReportsAdmin = { tab -> navigateFromHub(ShellRoutes.moreAdmin(tab)) }
+                                        onOpenReportsAdmin = { tab -> navigateFromHub(ShellRoutes.moreAdmin(tab)) },
+                                        onOpenActivityLog = { navigateFromHub(ShellRoutes.MORE_ACTIVITY_LOG) }
                                     )
+                                }
+                                composable(ShellRoutes.MORE_ACTIVITY_LOG) {
+                                    activityLogScreen(data)
                                 }
                                 composable(
                                     route = ShellRoutes.MORE_FINANCE_PATTERN,
